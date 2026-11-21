@@ -201,6 +201,20 @@ enum FlightRefresher {
         do {
             var state = try await FlightLoader.load(query: session.query, plannedDay: (old.isOutstation || old.isPreview == true) ? old.eobt : nil,
                                                     outstation: old.isOutstation, legs: old.tripLegs)
+            // Uçuş kalktıktan sonra CDM'den düşer; yenileme o zaman aynı numaralı yarınki uçuşa atlamasın
+            if old.isPreview != true, state.isPreview == true {
+                DebugLog.add("Yenile: \(old.flight) CDM'de artık yok, mevcut uçuş korunuyor")
+                session.expireIfNeeded()
+                LiveActivityManager.scheduleNextWake()
+                return nil
+            }
+            if let o = old.eobt ?? old.departureTime, let n = state.eobt ?? state.departureTime,
+               abs(n.timeIntervalSince(o)) > 12 * 3600 {
+                DebugLog.add("Yenile: başka günün uçuşu geldi (\(n.formatted(.dateTime.day().month().hour().minute()))), yok sayıldı")
+                session.expireIfNeeded()
+                LiveActivityManager.scheduleNextWake()
+                return nil
+            }
             if state.isOutstation {
                 // İmza elle girilmediyse kalkış öne çekilince eski (geç) tahmin kalır
                 if state.signOnManual != true { state.signOn = max(old.signOn, state.signOn) }
