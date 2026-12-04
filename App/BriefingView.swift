@@ -27,6 +27,7 @@ struct BriefingView: View {
                             }
                             NotamCard(state: s).id("notam")
                             defectsCard(k, notes).id("defects")
+                            MELCard(key: k, state: s).id("mel")
                             DGCard(key: k).id("dg")
                             handwritingCard(k, notes).id("note")
                             crewNoteCard(k, notes)
@@ -82,6 +83,7 @@ struct BriefingView: View {
         let pkg = notams.packages[k]
         let critical = (pkg.map { NotamFilter.relevant($0.notams, s, alternates: $0.alternates ?? []) } ?? []).filter { $0.level == .critical }
         let dg = notes.dgItems ?? []
+        let mel = notes.melItems ?? []
         let hasNote = !notes.crewNote.isEmpty || notes.drawing != nil
         return Card(padding: 0) {
             VStack(spacing: 0) {
@@ -104,6 +106,11 @@ struct BriefingView: View {
                 row(notes.defects.isEmpty ? .ok : .info, L("Kabin arızaları", "Cabin defects"),
                     notes.defects.isEmpty ? L("Yok", "None") : notes.defects.map { "\($0.category.title) \($0.location)" }.joined(separator: " · ")) {
                     withAnimation { proxy.scrollTo("defects", anchor: .top) }
+                }
+                divider
+                row(mel.isEmpty ? .ok : .info, "MEL",
+                    mel.isEmpty ? L("Yok", "None") : mel.map(\.code).joined(separator: " · ")) {
+                    withAnimation { proxy.scrollTo("mel", anchor: .top) }
                 }
                 divider
                 row(dg.isEmpty ? .ok : .info, L("Tehlikeli madde", "Dangerous goods"),

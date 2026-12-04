@@ -330,6 +330,16 @@ struct SettingsView: View {
                            "The flight is tracked in the app right away; the Lock Screen card and Dynamic Island are added at the time you choose. iOS only lets the app start this card while it's open, so a notification arrives at that time; tap it to add (opening the app after that time also works)."))
                 }
                 Section {
+                    NavigationLink { MELManualView() } label: {
+                        LabeledContent("MEL", value: MELStore.shared.manual.map { L("\($0.itemCount) madde", "\($0.itemCount) items") } ?? L("Yüklenmedi", "Not loaded"))
+                    }
+                    NavigationLink { DrillTableView() } label: { Text(L("DG drill tablosu", "DG drill table")) }
+                } header: {
+                    Text(L("Dokümanlar", "Documents"))
+                } footer: {
+                    Text(L("Sadece bu telefonda saklanır.", "Stored only on this phone."))
+                }
+                Section {
                     Stepper(value: $hotelRemind, in: 0...60, step: 5) {
                         LabeledContent(L("Otel hatırlatması", "Hotel reminder")) {
                             Text(hotelRemind == 0 ? L("Çıkış anında", "At pickup") : L("\(hotelRemind) dk önce", "\(hotelRemind) min before"))

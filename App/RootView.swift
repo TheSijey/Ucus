@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFKit
 
 /// Uygulamanın kökü: 5 sekme (Bugün · Brifing · Hava · Meydanlar · Uçuşlarım). Tur, Bugün içinde "Günün akışı".
 struct ContentView: View {
@@ -56,10 +57,25 @@ struct ContentView: View {
         .onOpenURL { url in
             if url.isFileURL {
                 // Dosyalar / paylaş menüsünden açılan briefing PDF'i: takip edilen uçuşun NOTAM'larına aktarılır
+                // MEL kitabı mı? (büyük PDF; arka planda okunur, sadece bu cihazda saklanır)
+                if url.pathExtension.lowercased() == "pdf", let doc = PDFDocument(url: url), MELParser.looksLikeManual(doc) {
+                    Task {
+                        do {
+                            let n = try await MELStore.shared.importPDF(url)
+                            model.error = L("MEL yüklendi: \(n) madde. Sadece bu telefonda saklanır.", "MEL loaded: \(n) items. Stored only on this phone.")
+                        } catch {
+                            model.error = error.localizedDescription
+                        }
+                        NotamStore.removeCopy(url)
+                    }
+                    return
+                }
                 let text = NotamParser.pdfText(url)
                 NotamStore.removeCopy(url)   // iOS'un uygulamaya koyduğu kopya okununca silinir
                 if let s = session.state, let text, !text.isEmpty {
-                    NotamStore.shared.importText(text, source: url.lastPathComponent, key: BriefingStore.key(for: s), airports: FlightHelpers.airports(s))
+                    let k = BriefingStore.key(for: s)
+                    NotamStore.shared.importText(text, source: url.lastPathComponent, key: k, airports: FlightHelpers.airports(s))
+                    BriefingStore.shared.addMEL(fromOFP: text, key: k)   // OFP'de MEL sayfası varsa maddeler brifinge eklenir
                     model.tab = .briefing
                 } else if session.state == nil {
                     model.error = L("NOTAM'ları aktarmak için önce uçuşu başlat.", "Start the flight first to import NOTAMs.")

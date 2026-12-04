@@ -82,8 +82,10 @@ struct BriefingNotes: Codable, Hashable {
     var drawing: Data? = nil
     var createdAt = Date()
     var dgItems: [DGItem]? = nil
+    var melItems: [MELDefect]? = nil
+    var melReg: String? = nil       // OFP'deki tescil (yoksa uçuşun tescili kullanılır)
 
-    var isEmpty: Bool { defects.isEmpty && crewNote.isEmpty && drawing == nil && (dgItems ?? []).isEmpty }
+    var isEmpty: Bool { defects.isEmpty && crewNote.isEmpty && drawing == nil && (dgItems ?? []).isEmpty && (melItems ?? []).isEmpty }
 }
 
 @MainActor
