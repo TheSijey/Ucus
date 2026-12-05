@@ -72,9 +72,18 @@ struct FlightLiveActivity: Widget {
                     .font(.caption.bold())
                     .foregroundStyle(.cyan)
             } minimal: {
-                Text(Display.text(s.stand))
-                    .font(.caption2.bold())
-                    .foregroundStyle(.cyan)
+                // Ada başka bir etkinlikle (müzik, navigasyon) paylaşılınca: evden çıkışa kadar kalan süre, sonra stand
+                if let leave = s.upcomingLeave() {
+                    Text(timerInterval: leave.addingTimeInterval(-86_400)...leave, countsDown: true, showsHours: false)
+                        .font(.system(size: 10, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.green)
+                        .multilineTextAlignment(.center)
+                        .frame(maxWidth: 44)
+                } else {
+                    Text(Display.text(s.stand))
+                        .font(.caption2.bold())
+                        .foregroundStyle(.cyan)
+                }
             }
         }
         .supplementalActivityFamilies([.small])   // Apple Watch Akıllı Yığın
