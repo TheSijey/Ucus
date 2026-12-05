@@ -219,15 +219,16 @@ enum MELParser {
 
 enum OFPMelParser {
     private static let blockRe = try! NSRegularExpression(pattern: #"\$B\s*\n\s*(\d{2}-\d{2}-\d{2}[A-Z]?)[ \t]+([^\n]*)"#)
-    private static let lineRe = try! NSRegularExpression(pattern: #"(?m)^\s*(\d{2}-\d{2}-\d{2}[A-Z]?)[ \t]+([A-Z][^\n]*)$"#)
+    private static let lineRe = try! NSRegularExpression(pattern: #"(?m)^\s*(\d{2}-\d{2}-\d{2}[A-Z]?)\b[ \t]*([^\n]*)$"#)
     private static let tcRe = try! NSRegularExpression(pattern: #"\b(TC-[A-Z]{3})\b"#)
 
     /// OFP metninden MEL maddelerini ve tescili çıkarır. "$B" ayraçları varsa sadece onların içine bakar.
-    static func parse(_ text: String) -> (reg: String?, items: [MELDefect]) {
+    /// lenient: ekran görüntüsünden okunduysa sayfa başlığı aranmaz (kullanıcı MEL sayfasını kendisi seçti).
+    static func parse(_ text: String, lenient: Bool = false) -> (reg: String?, items: [MELDefect]) {
         let ns = text as NSString
         let range = NSRange(location: 0, length: ns.length)
         var matches = blockRe.matches(in: text, range: range)
-        if matches.isEmpty, isMelPage(text) { matches = lineRe.matches(in: text, range: range) }
+        if matches.isEmpty, lenient || isMelPage(text) { matches = lineRe.matches(in: text, range: range) }
         var seen = Set<String>()
         var items: [MELDefect] = []
         for m in matches {
@@ -245,18 +246,41 @@ enum OFPMelParser {
         text.prefix(400).uppercased().contains("MEL") && text.count < 6000
     }
 
+    /// Metin tanımada madde numarasındaki O/I/l karışmalarını düzeltir (33-40-O1B → 33-40-01B), "SB" → "$B".
+    static func normalizeCodes(_ text: String) -> String {
+        let re = try! NSRegularExpression(pattern: #"\b([0-9OIl]{2})\s?-\s?([0-9OIl]{2})\s?-\s?([0-9OIl]{2})([A-Z]?)\b"#)
+        let ns = text as NSString
+        var out = text
+        for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
+            let parts = (1...3).map { ns.substring(with: m.range(at: $0)).replacingOccurrences(of: "O", with: "0").replacingOccurrences(of: "I", with: "1").replacingOccurrences(of: "l", with: "1") }
+            let letter = m.range(at: 4).location == NSNotFound ? "" : ns.substring(with: m.range(at: 4))
+            out = (out as NSString).replacingCharacters(in: m.range, with: parts.joined(separator: "-") + letter)
+        }
+        return out.replacingOccurrences(of: #"(?m)^\s*[S5]B\s*$"#, with: "$B", options: .regularExpression)
+    }
+
     /// Ekran görüntüsündeki yazıyı cihaz içinde okur.
     static func recognize(_ image: UIImage) async -> String {
         guard let cg = image.cgImage else { return "" }
         return await withCheckedContinuation { cont in
             let req = VNRecognizeTextRequest { req, _ in
-                let lines = (req.results as? [VNRecognizedTextObservation] ?? [])
-                    .sorted { $0.boundingBox.minY > $1.boundingBox.minY }
-                    .compactMap { $0.topCandidates(1).first?.string }
-                cont.resume(returning: lines.joined(separator: "\n"))
+                // Aynı satırdaki parçalar (madde no, başlık, açıklama sütunları) soldan sağa birleştirilir
+                let obs = (req.results as? [VNRecognizedTextObservation] ?? []).sorted { $0.boundingBox.midY > $1.boundingBox.midY }
+                var rows: [[VNRecognizedTextObservation]] = []
+                for o in obs {
+                    if let last = rows.last?.first, abs(last.boundingBox.midY - o.boundingBox.midY) < max(last.boundingBox.height, o.boundingBox.height) * 0.5 {
+                        rows[rows.count - 1].append(o)
+                    } else {
+                        rows.append([o])
+                    }
+                }
+                let text = rows.map { $0.sorted { $0.boundingBox.minX < $1.boundingBox.minX }.compactMap { $0.topCandidates(1).first?.string }.joined(separator: "  ") }
+                    .joined(separator: "\n")
+                cont.resume(returning: normalizeCodes(text))
             }
             req.recognitionLevel = .accurate
             req.usesLanguageCorrection = false
+            req.recognitionLanguages = ["en-US"]
             DispatchQueue.global(qos: .userInitiated).async {
                 try? VNImageRequestHandler(cgImage: cg).perform([req])
             }

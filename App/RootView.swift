@@ -74,8 +74,14 @@ struct ContentView: View {
                 NotamStore.removeCopy(url)   // iOS'un uygulamaya koyduğu kopya okununca silinir
                 if let s = session.state, let text, !text.isEmpty {
                     let k = BriefingStore.key(for: s)
-                    NotamStore.shared.importText(text, source: url.lastPathComponent, key: k, airports: FlightHelpers.airports(s))
-                    BriefingStore.shared.addMEL(fromOFP: text, key: k)   // OFP'de MEL sayfası varsa maddeler brifinge eklenir
+                    // OFP'de MEL sayfası varsa maddeler brifinge eklenir
+                    let melAdded = BriefingStore.shared.addMEL(fromOFP: text, key: k)
+                    let hasMEL = !OFPMelParser.parse(text).items.isEmpty
+                    // Sadece MEL sayfası paylaşıldıysa mevcut NOTAM'lar silinmesin
+                    if !hasMEL || !NotamParser.parse(text).isEmpty {
+                        NotamStore.shared.importText(text, source: url.lastPathComponent, key: k, airports: FlightHelpers.airports(s))
+                    }
+                    if melAdded > 0 { model.error = L("\(melAdded) MEL maddesi brifinge eklendi.", "\(melAdded) MEL item(s) added to the briefing.") }
                     model.tab = .briefing
                 } else if session.state == nil {
                     model.error = L("NOTAM'ları aktarmak için önce uçuşu başlat.", "Start the flight first to import NOTAMs.")

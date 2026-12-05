@@ -5,8 +5,8 @@ import UniformTypeIdentifiers
 extension BriefingStore {
     /// OFP metnindeki MEL maddelerini o günün uçuşuna ekler. Eklenen yeni madde sayısını döndürür.
     @discardableResult
-    func addMEL(fromOFP text: String, key: String) -> Int {
-        let r = OFPMelParser.parse(text)
+    func addMEL(fromOFP text: String, key: String, lenient: Bool = false) -> Int {
+        let r = OFPMelParser.parse(text, lenient: lenient)
         guard !r.items.isEmpty else { return 0 }
         var added = 0
         update(key) { n in
@@ -30,6 +30,7 @@ struct MELCard: View {
     @ObservedObject var mel = MELStore.shared
     @State private var importingFile = false
     @State private var photo: PhotosPickerItem?
+    @State private var pickingPhoto = false
     @State private var addingCode = false
     @State private var code = ""
     @State private var message: String?
@@ -70,7 +71,7 @@ struct MELCard: View {
                 HStack(spacing: 8) {
                     Menu {
                         Button { importingFile = true } label: { Label(L("PDF / dosyadan", "From PDF / file"), systemImage: "doc") }
-                        PhotosPicker(selection: $photo, matching: .images) { Label(L("Ekran görüntüsünden", "From screenshot"), systemImage: "photo") }
+                        Button { pickingPhoto = true } label: { Label(L("Ekran görüntüsünden", "From screenshot"), systemImage: "photo") }
                     } label: {
                         Label(busy ? L("Okunuyor…", "Reading…") : L("OFP MEL sayfası", "OFP MEL page"), systemImage: "doc.text.viewfinder")
                             .font(.subheadline.bold()).frame(maxWidth: .infinity, minHeight: 40)
@@ -89,13 +90,17 @@ struct MELCard: View {
             guard case .success(let url) = result else { return }
             Task { await importFile(url) }
         }
+        // Menü içindeki PhotosPicker açılmıyordu; seçici menünün dışından açılır
+        .photosPicker(isPresented: $pickingPhoto, selection: $photo, matching: .images)
         .onChange(of: photo) { _, item in
             guard let item else { return }
             Task {
                 busy = true
                 defer { busy = false; photo = nil }
                 if let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) {
-                    apply(await OFPMelParser.recognize(img))
+                    apply(await OFPMelParser.recognize(img), fromImage: true)
+                } else {
+                    message = L("Görsel açılamadı.", "Couldn't open the image.")
                 }
             }
         }
@@ -114,17 +119,17 @@ struct MELCard: View {
         let access = url.startAccessingSecurityScopedResource()
         defer { if access { url.stopAccessingSecurityScopedResource() } }
         if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
-            if let img = UIImage(contentsOfFile: url.path) { apply(await OFPMelParser.recognize(img)) }
+            if let img = UIImage(contentsOfFile: url.path) { apply(await OFPMelParser.recognize(img), fromImage: true) }
         } else if let text = NotamParser.pdfText(url) {
             apply(text)
         }
     }
 
-    private func apply(_ text: String) {
+    private func apply(_ text: String, fromImage: Bool = false) {
         let before = (briefing.notes(key).melItems ?? []).count
-        let added = briefing.addMEL(fromOFP: text, key: key)
+        let added = briefing.addMEL(fromOFP: text, key: key, lenient: fromImage)
         message = added > 0 ? L("\(added) MEL maddesi eklendi.", "\(added) MEL item(s) added.")
-            : (before > 0 && !OFPMelParser.parse(text).items.isEmpty ? L("Maddeler zaten ekli.", "Items already added.")
+            : (before > 0 && !OFPMelParser.parse(text, lenient: fromImage).items.isEmpty ? L("Maddeler zaten ekli.", "Items already added.")
                : L("Sayfada MEL maddesi bulunamadı.", "No MEL items found on the page."))
     }
 
