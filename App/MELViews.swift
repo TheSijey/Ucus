@@ -1,4 +1,5 @@
 import SwiftUI
+import PDFKit
 import PhotosUI
 import UniformTypeIdentifiers
 
@@ -162,6 +163,8 @@ struct MELMatchView: View {
     let item: MELDefect
     let match: MELMatch
     @State private var showProc = true
+    @State private var showPages = false
+    @State private var needsReload = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -213,13 +216,41 @@ struct MELMatchView: View {
                 }
                 .tint(Palette.stand)
             }
-            if !match.revision.isEmpty {
-                Text("Rev. \(match.revision)").font(.caption2).foregroundStyle(Palette.secondary)
+            HStack {
+                if !match.revision.isEmpty {
+                    Text("Rev. \(match.revision)").font(.caption2).foregroundStyle(Palette.secondary)
+                }
+                Spacer()
+                if match.found {
+                    Label(L("Sayfayı aç", "Open page"), systemImage: "doc.richtext").font(.caption2.bold()).foregroundStyle(Palette.stand)
+                }
             }
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(Palette.card2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .contentShape(Rectangle())
+        .onTapGesture {
+            guard match.found else { return }
+            if MELStore.shared.hasPages, !pages.isEmpty { showPages = true } else { needsReload = true }
+        }
+        .sheet(isPresented: $showPages) { MELPagesSheet(code: item.code, pages: pages) }
+        .alert(L("MEL'i yeniden yükle", "Reload the MEL"), isPresented: $needsReload) {
+            Button(L("Tamam", "OK"), role: .cancel) {}
+        } message: {
+            Text(L("Sayfaları açabilmek için MEL PDF'ini bir kez yeniden yükle (Ayarlar → MEL → Yeni revizyonu yükle). Önceki sürüm PDF'in kopyasını saklamıyordu.",
+                   "To open pages, load the MEL PDF once more (Settings → MEL → Load new revision). The previous version didn't keep a copy."))
+        }
+    }
+
+    /// Açılacak sayfalar: madde sayfası ve varsa OpsProc sayfaları.
+    private var pages: [MELPage] {
+        var out: [MELPage] = []
+        if let p = match.itemPage { out.append(MELPage(label: "MEL item", page: p)) }
+        for proc in match.procedures {
+            if let p = proc.page, !out.contains(where: { $0.page == p }) { out.append(MELPage(label: "OpsProc \(proc.number)", page: p)) }
+        }
+        return out
     }
 
     private func tag(_ s: String, color: Color = .white) -> some View {
@@ -301,4 +332,61 @@ struct MELManualView: View {
         do { _ = try await mel.importPDF(url) }
         catch { self.error = error.localizedDescription }
     }
+}
+
+
+// MARK: - PDF sayfaları
+
+struct MELPage: Hashable { var label: String; var page: Int }
+
+struct MELPagesSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let code: String
+    let pages: [MELPage]
+    @State private var selected = 0
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if pages.count > 1 {
+                    Picker("", selection: $selected) {
+                        ForEach(pages.indices, id: \.self) { Text(pages[$0].label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .padding(12)
+                }
+                PDFPageView(url: MELStore.pdfURL, page: pages.isEmpty ? 0 : pages[selected].page)
+            }
+            .navigationTitle(code)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button(L("Kapat", "Close")) { dismiss() } } }
+        }
+    }
+}
+
+/// PDF'i verilen sayfadan açar; kaydırarak sonraki sayfalara geçilebilir.
+struct PDFPageView: UIViewRepresentable {
+    let url: URL
+    let page: Int
+
+    func makeUIView(context: Context) -> PDFView {
+        let v = PDFView()
+        v.autoScales = true
+        v.displayMode = .singlePageContinuous
+        v.displayDirection = .vertical
+        v.backgroundColor = .black
+        v.document = PDFDocument(url: url)
+        return v
+    }
+
+    func updateUIView(_ v: PDFView, context: Context) {
+        guard let doc = v.document, let p = doc.page(at: min(page, doc.pageCount - 1)) else { return }
+        if context.coordinator.page != page {
+            context.coordinator.page = page
+            DispatchQueue.main.async { v.go(to: p) }
+        }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+    final class Coordinator { var page: Int? }
 }

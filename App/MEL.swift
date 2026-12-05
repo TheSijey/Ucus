@@ -17,6 +17,7 @@ struct MELEntry: Codable, Hashable, Identifiable {
     var applicable: [String]    // boş = ALL
     var subItems: [MELSubItem] = []
     var text: String = ""       // prosedür metni (MO/MM)
+    var page: Int? = nil        // PDF'teki sayfa (0'dan)
 
     var appliesToAll: Bool { applicable.isEmpty }
     func applies(to reg: String?) -> Bool {
@@ -34,6 +35,7 @@ struct MELSubItem: Codable, Hashable {
     var placard = ""
     var text = ""               // orijinal İngilizce açıklama
     var refs: [String] = []     // "(o) Refer to OpsProc 33-40-04A …"
+    var page: Int? = nil
 
     var hasOps: Bool { text.contains("(o)") || refs.contains { $0.hasPrefix("(o)") } }
     var hasMaint: Bool { text.contains("(m)") || refs.contains { $0.hasPrefix("(m)") } }
@@ -73,6 +75,9 @@ enum MELParser {
         return false
     }
 
+    /// Sayfa ayracı: importPDF her sayfanın başına koyar, ayrıştırıcı sayfa numarasını buradan bilir.
+    static let pageMarker = "\u{1E}PAGE:"
+
     static func parse(_ text: String) -> [MELEntry] {
         let lines = text.components(separatedBy: .newlines)
             .map { $0.trimmingCharacters(in: .whitespaces) }
@@ -82,7 +87,8 @@ enum MELParser {
         var headerFor: [Int: (number: String, title: String)] = [:]
         var headerLines = Set<Int>()
         for (i, l) in lines.enumerated() where match(identRe, l) != nil {
-            for j in stride(from: i - 1, through: max(0, i - 3), by: -1) {
+            for j in stride(from: i - 1, through: max(0, i - 4), by: -1) {
+                if lines[j].hasPrefix(pageMarker) { continue }
                 if let m = match(codeLineRe, lines[j]) {
                     var title = m[1]
                     headerLines.insert(j)
@@ -122,14 +128,16 @@ enum MELParser {
             else { s += " " + l }
         }
 
+        var page: Int?
         for (i, l) in lines.enumerated() {
+            if l.hasPrefix(pageMarker) { page = Int(l.dropFirst(pageMarker.count)); continue }
             if let m = match(identRe, l) {
                 flush()
                 let kind: MELEntry.Kind = m[0].uppercased() == "MO" ? .ops : (m[0].uppercased() == "MM" ? .maint : .item)
                 let h = headerFor[i] ?? lastHeader
                 lastHeader = h
                 cur = MELEntry(kind: kind, number: h?.number ?? "", title: h?.title ?? "",
-                               ident: "\(m[0].uppercased())-\(m[1])", revision: m[2], applicable: [])
+                               ident: "\(m[0].uppercased())-\(m[1])", revision: m[2], applicable: [], page: page)
                 inApplicable = false
                 continue
             }
@@ -155,7 +163,7 @@ enum MELParser {
                 if let m = match(subRe, l), m[0].hasPrefix(cur!.number.isEmpty ? String(m[0].prefix(8)) : cur!.number) {
                     flushSub()
                     if cur!.number.isEmpty { cur!.number = String(m[0].prefix(8)) }
-                    sub = MELSubItem(code: m[0], title: m[1])
+                    sub = MELSubItem(code: m[0], title: m[1], page: page)
                     continue
                 }
                 guard sub != nil else { continue }
@@ -302,6 +310,7 @@ struct MELMatch {
     var procedures: [MELEntry]      // MO blokları
     var revision: String
     var regVerified: Bool           // tescil "Applicable to" listesinde bulundu ya da ALL
+    var itemPage: Int?              // PDF'teki madde sayfası
     var found: Bool { !subs.isEmpty || !procedures.isEmpty }
 }
 
@@ -315,11 +324,15 @@ final class MELStore: ObservableObject {
     @Published private(set) var importing = false
     private var index: [String: [MELEntry]] = [:]
 
-    private static var fileURL: URL {
+    nonisolated private static var fileURL: URL {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MEL", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent("mel.json")
     }
+
+    /// MEL PDF'inin bu cihazdaki kopyası (sayfaları açmak için).
+    nonisolated static var pdfURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("mel.pdf") }
+    var hasPages: Bool { FileManager.default.fileExists(atPath: Self.pdfURL.path) && manual?.entries.contains { $0.page != nil } == true }
 
     private init() {
         if let data = try? Data(contentsOf: Self.fileURL), let m = try? JSONDecoder().decode(MELManual.self, from: data) {
@@ -340,7 +353,7 @@ final class MELStore: ObservableObject {
         return manual?.entries.compactMap { e in f.date(from: e.revision).map { ($0, e.revision) } }.max { $0.0 < $1.0 }?.1
     }
 
-    /// PDF'i arka planda okur; dosyanın kendisi saklanmaz, sadece ayrıştırılmış maddeler bu cihazda tutulur.
+    /// PDF'i arka planda okur; maddeler ve PDF'in kopyası sadece bu cihazda tutulur.
     func importPDF(_ url: URL) async throws -> Int {
         importing = true
         defer { importing = false }
@@ -350,9 +363,14 @@ final class MELStore: ObservableObject {
             defer { if access { url.stopAccessingSecurityScopedResource() } }
             guard let doc = PDFDocument(url: url) else { throw MELError.unreadable }
             var text = ""
-            for i in 0..<doc.pageCount { text += (doc.page(at: i)?.string ?? "") + "\n" }
+            for i in 0..<doc.pageCount { text += MELParser.pageMarker + "\(i)\n" + (doc.page(at: i)?.string ?? "") + "\n" }
             let e = MELParser.parse(text)
             guard e.contains(where: { $0.kind == .item }) else { throw MELError.noItems }
+            // Sayfaları açabilmek için PDF'in kopyası (sadece bu cihazda)
+            let dest = MELStore.pdfURL
+            try? FileManager.default.removeItem(at: dest)
+            try? FileManager.default.copyItem(at: url, to: dest)
+            try? (dest as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
             return e
         }.value
         let m = MELManual(fileName: name, importedAt: Date(), entries: entries)
@@ -364,6 +382,7 @@ final class MELStore: ObservableObject {
 
     func delete() {
         try? FileManager.default.removeItem(at: Self.fileURL)
+        try? FileManager.default.removeItem(at: Self.pdfURL)
         setManual(nil)
     }
 
@@ -387,7 +406,8 @@ final class MELStore: ObservableObject {
                         subs: subs,
                         procedures: procsForReg.isEmpty ? procs : procsForReg,
                         revision: pick.first?.revision ?? "",
-                        regVerified: items.isEmpty || !forReg.isEmpty)
+                        regVerified: items.isEmpty || !forReg.isEmpty,
+                        itemPage: subs.first?.page ?? pick.first?.page)
     }
 
     func search(_ q: String) -> [MELEntry] {
