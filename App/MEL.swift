@@ -218,7 +218,6 @@ enum MELParser {
 // MARK: - OFP MEL sayfası
 
 enum OFPMelParser {
-    private static let blockRe = try! NSRegularExpression(pattern: #"\$B\s*\n\s*(\d{2}-\d{2}-\d{2}[A-Z]?)[ \t]+([^\n]*)"#)
     private static let lineRe = try! NSRegularExpression(pattern: #"(?m)^\s*(\d{2}-\d{2}-\d{2}[A-Z]?)\b[ \t]*([^\n]*)$"#)
     private static let tcRe = try! NSRegularExpression(pattern: #"\b(TC-[A-Z]{3})\b"#)
 
@@ -227,7 +226,13 @@ enum OFPMelParser {
     static func parse(_ text: String, lenient: Bool = false) -> (reg: String?, items: [MELDefect]) {
         let ns = text as NSString
         let range = NSRange(location: 0, length: ns.length)
-        var matches = blockRe.matches(in: text, range: range)
+        // "$B" ayraçları listenin başında ve sonunda olabilir; aradaki TÜM madde satırları alınır
+        var matches: [NSTextCheckingResult] = []
+        let first = ns.range(of: "$B"), last = ns.range(of: "$B", options: .backwards)
+        if first.location != NSNotFound {
+            let end = last.location > first.location ? last.location : ns.length
+            matches = lineRe.matches(in: text, range: NSRange(location: first.location, length: end - first.location))
+        }
         if matches.isEmpty, lenient || isMelPage(text) { matches = lineRe.matches(in: text, range: range) }
         var seen = Set<String>()
         var items: [MELDefect] = []
