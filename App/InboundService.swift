@@ -113,6 +113,7 @@ enum InboundService {
 enum AeroDataBox {
     private struct Flight: Decodable {
         let number: String?
+        let callSign: String?
         let status: String?
         let departure: Movement?
         let arrival: Movement?
@@ -365,7 +366,7 @@ enum AeroDataBox {
         let type = model.split(separator: " ").last.map(String.init) ?? ""
 
         var state = FlightAttributes.ContentState(
-            flight: ours, callsign: "", registration: f.aircraft?.reg ?? "", aircraftType: type,
+            flight: ours, callsign: f.callSign ?? "", registration: f.aircraft?.reg ?? "", aircraftType: type,
             destination: to?.iata ?? "", gate: f.departure?.gate ?? "", stand: "", runway: f.departure?.runway ?? "",
             eobt: std, tobt: nil, tsat: nil, ctot: nil,
             signOn: std.addingTimeInterval(istanbul ? -CDMParser.signOnBeforeEOBT : -3600), updatedAt: Date())

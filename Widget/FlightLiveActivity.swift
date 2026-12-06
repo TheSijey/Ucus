@@ -24,7 +24,8 @@ struct FlightLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(s.flight).font(.title3.bold())
-                        Text(Display.text(s.registration)).font(.headline).foregroundStyle(.secondary)
+                        Text(s.callsign.isEmpty ? Display.text(s.registration) : "\(s.callsign) · \(s.shortRegistration)")
+                            .font(.headline.monospaced()).foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)

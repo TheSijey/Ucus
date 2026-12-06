@@ -192,6 +192,10 @@ struct BriefingView: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .firstTextBaseline) {
                     Text(s.flight).font(.title2.bold())
+                    if !s.callsign.isEmpty {
+                        Text(s.callsign).font(.headline.monospaced())
+                            .foregroundStyle(s.callsignGuessed == true ? Palette.warn : .white)
+                    }
                     Text("\(s.originCode) → \(Display.text(s.destCode))")
                         .font(.headline).foregroundStyle(Palette.secondary)
                     Spacer()

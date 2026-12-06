@@ -75,7 +75,7 @@ enum LiveActivityManager {
 
     static func start(query: String, state input: FlightAttributes.ContentState) async throws {
         await endAll(reason: "yeni uçuş eklendi", clearSession: false)
-        var state = input
+        var state = CallsignMemory.resolve(input)
         if state.isOutstation {
             // Dış meydan: imza ve otelden çıkış elle girilir; sayaç otelden çıkışa kadar
             state.leaveAt = state.pickupAt.flatMap { $0 > Date() ? $0 : nil }
@@ -229,6 +229,7 @@ enum FlightRefresher {
             // CDM uçuş kalktıktan sonra bilgi vermeyebilir: boş gelenleri eskiden koru
             if state.turn == nil { state.turn = old.turn }
             if state.inbound == nil { state.inbound = old.inbound }
+            state = CallsignMemory.resolve(state)
             if state.leaveAt != old.leaveAt || state.pickupAt != old.pickupAt {
                 await NotificationManager.scheduleFor(state)
             }
@@ -249,6 +250,49 @@ enum FlightRefresher {
 }
 
 /// Bir uçuş için verilen en geç imza saatini hatırlar (Ada'dan kaldırılıp yeniden eklense bile).
+/// Her TK numarası için en son görülen callsign. CDM'de yokken geçen seferki önceden yazılır.
+enum CallsignMemory {
+    struct Entry: Codable { var callsign: String; var date: Date; var manualDay: String? = nil }
+    private static let key = "callsignMemory"
+
+    static var all: [String: Entry] {
+        get { UserDefaults.standard.data(forKey: key).flatMap { try? JSONDecoder().decode([String: Entry].self, from: $0) } ?? [:] }
+        set { UserDefaults.standard.set(try? JSONEncoder().encode(newValue), forKey: key) }
+    }
+
+    /// CDM'den gelen callsign doğrudur ve kaydedilir; yoksa bugün elle girilen, o da yoksa geçen seferki (tahmin).
+    static func resolve(_ input: FlightAttributes.ContentState) -> FlightAttributes.ContentState {
+        var s = input
+        let day = BriefingStore.key(for: s)
+        var m = all
+        if !s.callsign.isEmpty {
+            s.callsignGuessed = nil
+            if s.isPreview != true {
+                m[s.flight] = Entry(callsign: s.callsign, date: Date())
+                all = m
+            }
+        } else if let e = m[s.flight] {
+            s.callsign = e.callsign
+            s.callsignGuessed = e.manualDay == day ? nil : true
+        }
+        return s
+    }
+
+    /// Elle girilen callsign: bugünkü uçuş için geçerli sayılır ve sonraki seferler için hatırlanır.
+    static func set(_ callsign: String, for input: FlightAttributes.ContentState) -> FlightAttributes.ContentState {
+        var s = input
+        let cs = callsign.uppercased().trimmingCharacters(in: .whitespaces)
+        var m = all
+        if cs.isEmpty { m[s.flight] = nil } else { m[s.flight] = Entry(callsign: cs, date: Date(), manualDay: BriefingStore.key(for: s)) }
+        all = m
+        s.callsign = cs
+        s.callsignGuessed = nil
+        return s
+    }
+
+    static func lastSeen(_ flight: String) -> Date? { all[flight]?.date }
+}
+
 enum SignOnMemory {
     private static let key = "signOnMemory"   // [uçuş: zaman damgası]
 

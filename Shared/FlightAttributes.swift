@@ -34,6 +34,7 @@ struct FlightAttributes: ActivityAttributes {
         var tripLegs: [String]? = nil
         var extraLegs: [LegInfo]? = nil  // dönüşten sonraki bacaklar (3., 4. ...)
         var isPreview: Bool? = nil       // CDM'de henüz yok: tarifeden ön izleme
+        var callsignGuessed: Bool? = nil // callsign geçen seferden (henüz doğrulanmadı)
     }
 
     /// Kullanıcının aradığı şey (1751, LTD ...). Yenilemede tekrar kullanılır.

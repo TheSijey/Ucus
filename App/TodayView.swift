@@ -7,6 +7,8 @@ struct TodayView: View {
     @State private var weather: [AirportWeather] = []
     @State private var editing: ManualField?
     @State private var showTimesHelp = false
+    @State private var editingCallsign = false
+    @State private var callsignText = ""
     @ObservedObject private var notams = NotamStore.shared
     @ObservedObject private var briefing = BriefingStore.shared
 
@@ -175,9 +177,37 @@ struct TodayView: View {
                     .font(.subheadline).foregroundStyle(.white.opacity(0.8))
             }
             Spacer()
+            Button { callsignText = s.callsign; editingCallsign = true } label: {
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text("CALLSIGN").font(.caption2.bold()).tracking(1).foregroundStyle(Palette.secondary)
+                    Text(Display.text(s.callsign)).font(.system(size: 26, weight: .bold, design: .monospaced))
+                        .foregroundStyle(s.callsignGuessed == true ? Palette.warn : .white)
+                        .lineLimit(1).minimumScaleFactor(0.6)
+                    if s.callsignGuessed == true {
+                        Text(L("Geçen sefer", "Last time") + (CallsignMemory.lastSeen(s.flight).map { " · " + $0.formatted(.dateTime.day().month(.abbreviated)) } ?? ""))
+                            .font(.caption2.bold()).foregroundStyle(Palette.warn)
+                            .padding(.horizontal, 6).padding(.vertical, 2)
+                            .background(Palette.warn.opacity(0.15), in: Capsule())
+                    } else if s.callsign.isEmpty {
+                        Text(L("Dokun, yaz", "Tap to add")).font(.caption2).foregroundStyle(Palette.secondary)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Callsign \(s.callsign)")
         }
         .padding(16)
         .background(Palette.card, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .alert("Callsign", isPresented: $editingCallsign) {
+            TextField("THY5VZ", text: $callsignText).textInputAutocapitalization(.characters).autocorrectionDisabled()
+            Button(L("Kaydet", "Save")) {
+                let new = CallsignMemory.set(callsignText, for: s)
+                Task { await LiveActivityManager.apply(new) }
+            }
+            Button(L("Vazgeç", "Cancel"), role: .cancel) {}
+        } message: {
+            Text(L("Bu TK için hatırlanır; sonraki seferlerde önceden yazılır. CDM'de gerçeği çıkınca o kullanılır.", "Remembered for this flight number and pre-filled next time. When CDM has it, that one is used."))
+        }
     }
 
     /// İki meydanın havası tek satır; dokununca Hava sekmesi.
