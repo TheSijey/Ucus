@@ -363,8 +363,14 @@ struct Bucket: Identifiable {
 
 struct PaidUndo: Identifiable {
     let id = UUID()
-    let before: Asset
+    let before: [Asset]
     let text: String
+}
+
+struct PayRequest: Identifiable {
+    let id = UUID()
+    let debt: Asset
+    let monthly: Bool
 }
 
 struct AddRequest: Identifiable {
@@ -1200,7 +1206,7 @@ final class Store: ObservableObject {
 
     // MARK: Borç ödeme
 
-    private func remember(_ before: Asset, _ text: String) {
+    private func remember(_ before: [Asset], _ text: String) {
         let u = PaidUndo(before: before, text: text)
         undo = u
         DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
@@ -1208,29 +1214,52 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Borç tamamen ödendi: hesaplardan çıkar, "Ödenen borçlar"a taşınır
-    func markPaid(_ a: Asset) {
-        var p = a
-        p.paidAt = dayFmt.string(from: Date())
-        upsert(p)
-        remember(a, L("\(a.displayName) ödendi olarak işaretlendi", "\(a.displayName) marked as paid"))
+    /// Ödeme yapılabilecek hesaplar: TL ve döviz varlıkları
+    var payAccounts: [Asset] {
+        assets.filter { [.tl, .usd, .eur, .gbp].contains($0.kind) }
+            .sorted { ($0.location, $0.owner, $0.order) < ($1.location, $1.owner, $1.order) }
     }
 
-    /// Bu ayın ödemesi yapıldı: son gün bir ay ileri gider, tutar güncellenir
-    func markMonthPaid(_ a: Asset, newAmount: Double) {
+    /// Ödenen tutarı (borcun para biriminde) seçilen hesaptan düşer; değişmeden önceki hesabı döndürür
+    private func deduct(_ paid: Double, debt: Asset, from accountID: String?) -> Asset? {
+        guard let id = accountID, paid > 0,
+              let acc = assets.first(where: { $0.id == id }) else { return nil }
+        let paidUSD: Double = paid * unitUSD(Kind.fromCur(debt.cur))
+        let unit: Double = unitUSD(acc.kind)
+        if unit <= 0 { return nil }
+        var n = acc
+        n.amount = max(0, acc.amount - paidUSD / unit)
+        upsert(n)
+        UserDefaults.standard.set(id, forKey: "payAccount")
+        return acc
+    }
+
+    /// Borç ödemesi: tamamen ya da bu ayki; isteğe bağlı olarak bir hesaptan düşülür
+    func payDebt(_ a: Asset, monthly: Bool, remaining: Double, paid: Double, from accountID: String?) {
+        var befores: [Asset] = [a]
         var p = a
-        if let due = parseDay(a.maturity),
-           let next = Calendar.current.date(byAdding: .month, value: 1, to: due) {
-            p.maturity = dayFmt.string(from: next)
+        var fully: Bool = !monthly
+        if monthly {
+            if let due = parseDay(a.maturity),
+               let next = Calendar.current.date(byAdding: .month, value: 1, to: due) {
+                p.maturity = dayFmt.string(from: next)
+            }
+            p.amount = max(0, remaining)
+            // Taksitli kredi sıfırlanınca biter; kredi kartı gibi taksitsiz borçlar 0 tutarla devam eder
+            if p.amount <= 0 && a.installment > 0 { fully = true; p = a }
         }
-        p.amount = max(0, newAmount)
-        // Taksitli kredi sıfırlanınca biter; kredi kartı gibi taksitsiz borçlar 0 tutarla devam eder
-        if p.amount <= 0 && a.installment > 0 {
-            markPaid(a)
-            return
-        }
+        if fully { p.paidAt = dayFmt.string(from: Date()) }
         upsert(p)
-        remember(a, L("Bu ayki ödeme kaydedildi, yeni son gün \(trDay(p.maturity))", "This month's payment saved; next due \(trDay(p.maturity))"))
+        var accName: String = ""
+        if let acc = deduct(paid, debt: a, from: accountID) {
+            befores.append(acc)
+            accName = acc.location.isEmpty ? acc.displayName : acc.location
+        }
+        var text: String = fully
+            ? L("\(a.displayName) ödendi", "\(a.displayName) paid")
+            : L("Bu ayki ödeme kaydedildi, yeni son gün \(trDay(p.maturity))", "Payment saved; next due \(trDay(p.maturity))")
+        if !accName.isEmpty { text += L(" · \(accName) hesabından düşüldü", " · deducted from \(accName)") }
+        remember(befores, text)
     }
 
     /// Ödenen borcu yeniden aktif borç yap
@@ -1242,7 +1271,7 @@ final class Store: ObservableObject {
 
     func undoLast() {
         guard let u = undo else { return }
-        upsert(u.before)
+        for a in u.before { upsert(a) }
         undo = nil
     }
 
@@ -2326,8 +2355,7 @@ struct AssetsView: View {
     @State private var editing: Asset?
     @State private var adding: AddRequest?
     @State private var payTarget: Asset?
-    @State private var monthTarget: Asset?
-    @State private var monthAmountStr = ""
+    @State private var payRequest: PayRequest?
     @State private var paidTarget: Asset?
     @State private var showPaid = false
 
@@ -2414,19 +2442,14 @@ struct AssetsView: View {
         .background(Theme.bg.ignoresSafeArea())
         .overlay(alignment: .bottom) { undoBar }
         .confirmationDialog(L("Borç ödendi mi?", "Was the debt paid?"), isPresented: payBinding, titleVisibility: .visible, presenting: payTarget) { a in
-            Button(L("Tamamen ödendi", "Fully paid")) { store.markPaid(a) }
-            Button(L("Bu ayki ödendi", "This month paid")) { startMonth(a) }
+            Button(L("Tamamen ödendi", "Fully paid")) { startPay(a, monthly: false) }
+            Button(L("Bu ayki ödendi", "This month paid")) { startPay(a, monthly: true) }
             Button(L("Vazgeç", "Cancel"), role: .cancel) {}
         } message: { a in
             Text(L("Tamamen ödenen borç hesaplardan çıkar ve \"Ödenen borçlar\"a taşınır. Aylık ödemede (örneğin kredi kartı) borç listede kalır, son gün bir ay ileri gider.", "A fully paid debt leaves the totals and moves to \"Paid debts\". With a monthly payment (e.g. a credit card) the debt stays in the list and the due date moves one month ahead."))
         }
-        .alert(L("Bu ayki ödeme", "This month's payment"), isPresented: monthBinding, presenting: monthTarget) { a in
-            TextField(L("Kalan borç", "Remaining balance"), text: $monthAmountStr)
-                .keyboardType(.numbersAndPunctuation)
-            Button(L("Kaydet", "Save")) { store.markMonthPaid(a, newAmount: numTR(monthAmountStr)) }
-            Button(L("Vazgeç", "Cancel"), role: .cancel) {}
-        } message: { a in
-            Text(monthMessage(a))
+        .sheet(item: $payRequest) { r in
+            PayDebtSheet(store: store, debt: r.debt, monthly: r.monthly)
         }
         .confirmationDialog(L("Ödenen borç", "Paid debt"), isPresented: paidBinding, presenting: paidTarget) { a in
             Button(L("Tekrar borç yap", "Make it a debt again")) { store.unpay(a) }
@@ -2459,29 +2482,12 @@ struct AssetsView: View {
         Binding(get: { payTarget != nil }, set: { if !$0 { payTarget = nil } })
     }
 
-    private var monthBinding: Binding<Bool> {
-        Binding(get: { monthTarget != nil }, set: { if !$0 { monthTarget = nil } })
-    }
-
     private var paidBinding: Binding<Bool> {
         Binding(get: { paidTarget != nil }, set: { if !$0 { paidTarget = nil } })
     }
 
-    private func startMonth(_ a: Asset) {
-        let rest: Double = a.installment > 0 ? max(0, a.amount - a.installment) : a.amount
-        monthAmountStr = fmtIn(rest)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { monthTarget = a }
-    }
-
-    private func monthMessage(_ a: Asset) -> String {
-        var t: String = a.installment > 0
-            ? L("Kalan borcu kontrol et, gerekirse değiştir.", "Check the remaining balance and change it if needed.")
-            : L("Kalan ya da yeni ekstre tutarını yaz (tamamını ödediysen 0). Borç listede kalır.", "Enter the remaining or new statement amount (0 if you paid it all). The debt stays in the list.")
-        if let due = parseDay(a.maturity), let next = Calendar.current.date(byAdding: .month, value: 1, to: due) {
-            let n: String = trDay(dayFmt.string(from: next))
-            t += L(" Yeni son gün: \(n).", " New due date: \(n).")
-        }
-        return t
+    private func startPay(_ a: Asset, monthly: Bool) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { payRequest = PayRequest(debt: a, monthly: monthly) }
     }
 
     @ViewBuilder private var undoBar: some View {
@@ -2615,6 +2621,110 @@ struct AssetsView: View {
             store.moveAsset(dragged, onto: a.id, in: bucketItems)
             return true
         }
+    }
+}
+
+// MARK: - Borç ödeme ekranı
+
+struct PayDebtSheet: View {
+    @ObservedObject var store: Store
+    let debt: Asset
+    let monthly: Bool
+    @Environment(\.dismiss) private var dismiss
+    @State private var remainingStr: String
+    @State private var paidStr: String
+    @State private var paidEdited = false
+    @State private var accountID: String
+
+    init(store: Store, debt: Asset, monthly: Bool) {
+        self.store = store
+        self.debt = debt
+        self.monthly = monthly
+        let rest: Double = debt.installment > 0 ? max(0, debt.amount - debt.installment) : 0
+        _remainingStr = State(initialValue: monthly ? fmtIn(rest) : "")
+        _paidStr = State(initialValue: fmtIn(monthly ? max(0, debt.amount - rest) : debt.amount))
+        let last: String = UserDefaults.standard.string(forKey: "payAccount") ?? ""
+        _accountID = State(initialValue: store.payAccounts.contains(where: { $0.id == last }) ? last : "")
+    }
+
+    private var curCode: String { debt.cur.uppercased() == "TL" ? "TL" : debt.cur.uppercased() }
+
+    private var newDue: String? {
+        guard monthly, let due = parseDay(debt.maturity),
+              let next = Calendar.current.date(byAdding: .month, value: 1, to: due) else { return nil }
+        return trDay(dayFmt.string(from: next))
+    }
+
+    private func accountLabel(_ a: Asset) -> String {
+        let place: String = a.location.isEmpty ? a.owner : a.location
+        return "\(place) · \(a.displayName) (\(amountText(a)))"
+    }
+
+    private var monthSection: some View {
+        Section {
+            TextField("0", text: $remainingStr)
+                .keyboardType(.numbersAndPunctuation)
+                .onChange(of: remainingStr) { _, new in
+                    let f = formatMoneyInput(new, allowNeg: false)
+                    if f != new { remainingStr = f; return }
+                    if !paidEdited { paidStr = fmtIn(max(0, debt.amount - numTR(new))) }
+                }
+        } header: {
+            Text(L("Kalan borç / yeni ekstre (\(curCode))", "Remaining / new statement (\(curCode))"))
+        } footer: {
+            if let d = newDue { Text(L("Yeni son gün: \(d). Tamamını ödediysen 0 yaz.", "New due date: \(d). Enter 0 if you paid it all.")) }
+        }
+    }
+
+    private var paidSection: some View {
+        Section {
+            TextField("0", text: $paidStr)
+                .keyboardType(.numbersAndPunctuation)
+                .onChange(of: paidStr) { _, new in
+                    let f = formatMoneyInput(new, allowNeg: false)
+                    if f != new { paidStr = f }
+                }
+                .simultaneousGesture(TapGesture().onEnded { paidEdited = true })
+            Picker(L("Hangi hesaptan", "From account"), selection: $accountID) {
+                Text(L("Belirtme", "Don't specify")).tag("")
+                ForEach(store.payAccounts) { a in
+                    Text(accountLabel(a)).tag(a.id)
+                }
+            }
+        } header: {
+            Text(L("Ödenen tutar (\(curCode))", "Amount paid (\(curCode))"))
+        } footer: {
+            Text(L("Hesap seçersen bu tutar o hesaptan düşülür. Para birimi farklıysa güncel kurla çevrilir.", "If you pick an account, this amount is deducted from it. Different currencies are converted at the current rate."))
+        }
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack {
+                        Text(debt.displayName).font(.headline)
+                        Spacer()
+                        Text(amountText(debt)).foregroundStyle(Theme.muted)
+                    }
+                }
+                if monthly { monthSection }
+                paidSection
+            }
+            .navigationTitle(monthly ? L("Bu ayki ödeme", "This month's payment") : L("Borç ödendi", "Debt paid"))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button(L("Vazgeç", "Cancel")) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(L("Kaydet", "Save")) {
+                        store.payDebt(debt, monthly: monthly, remaining: numTR(remainingStr),
+                                      paid: numTR(paidStr), from: accountID.isEmpty ? nil : accountID)
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }
 
