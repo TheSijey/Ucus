@@ -1224,7 +1224,8 @@ final class Store: ObservableObject {
             p.maturity = dayFmt.string(from: next)
         }
         p.amount = max(0, newAmount)
-        if p.amount <= 0 {
+        // Taksitli kredi sıfırlanınca biter; kredi kartı gibi taksitsiz borçlar 0 tutarla devam eder
+        if p.amount <= 0 && a.installment > 0 {
             markPaid(a)
             return
         }
@@ -2417,7 +2418,7 @@ struct AssetsView: View {
             Button(L("Bu ayki ödendi", "This month paid")) { startMonth(a) }
             Button(L("Vazgeç", "Cancel"), role: .cancel) {}
         } message: { a in
-            Text(L("Tamamen ödenen borç hesaplardan çıkar ve \"Ödenen borçlar\"a taşınır. Aylık ödemede son gün bir ay ileri gider.", "A fully paid debt leaves the totals and moves to \"Paid debts\". A monthly payment moves the due date one month ahead."))
+            Text(L("Tamamen ödenen borç hesaplardan çıkar ve \"Ödenen borçlar\"a taşınır. Aylık ödemede (örneğin kredi kartı) borç listede kalır, son gün bir ay ileri gider.", "A fully paid debt leaves the totals and moves to \"Paid debts\". With a monthly payment (e.g. a credit card) the debt stays in the list and the due date moves one month ahead."))
         }
         .alert(L("Bu ayki ödeme", "This month's payment"), isPresented: monthBinding, presenting: monthTarget) { a in
             TextField(L("Kalan borç", "Remaining balance"), text: $monthAmountStr)
@@ -2473,7 +2474,9 @@ struct AssetsView: View {
     }
 
     private func monthMessage(_ a: Asset) -> String {
-        var t: String = L("Kalan borcu kontrol et, gerekirse değiştir.", "Check the remaining balance and change it if needed.")
+        var t: String = a.installment > 0
+            ? L("Kalan borcu kontrol et, gerekirse değiştir.", "Check the remaining balance and change it if needed.")
+            : L("Kalan ya da yeni ekstre tutarını yaz (tamamını ödediysen 0). Borç listede kalır.", "Enter the remaining or new statement amount (0 if you paid it all). The debt stays in the list.")
         if let due = parseDay(a.maturity), let next = Calendar.current.date(byAdding: .month, value: 1, to: due) {
             let n: String = trDay(dayFmt.string(from: next))
             t += L(" Yeni son gün: \(n).", " New due date: \(n).")
