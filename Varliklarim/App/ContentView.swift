@@ -271,6 +271,8 @@ struct Asset: Identifiable, Codable {
     var rate: Double     // yalnızca vadeli hesap: yıllık faiz (%)
     var start: String    // yalnızca vadeli hesap: başlangıç (yyyy-MM-dd)
     var maturity: String // yalnızca vadeli hesap: vade tarihi (yyyy-MM-dd)
+    var paidAt: String = ""      // yalnızca borç: tamamen ödendiği gün (yyyy-MM-dd); boşsa borç sürüyor
+    var installment: Double = 0  // yalnızca borç: aylık taksit (isteğe bağlı)
 
     init(id: String = UUID().uuidString.lowercased(), location: String, owner: String,
          kind: Kind, amount: Double, typeName: String = "", cur: String = "tl",
@@ -292,7 +294,7 @@ struct Asset: Identifiable, Codable {
         self.maturity = maturity
     }
 
-    enum CodingKeys: String, CodingKey { case id, location, owner, kind, amount, typeName, cur, symbol, price, cost, order, rate, start, maturity }
+    enum CodingKeys: String, CodingKey { case id, location, owner, kind, amount, typeName, cur, symbol, price, cost, order, rate, start, maturity, paidAt, installment }
 
     // Eski kayıtlarda typeName, cur, symbol ve price yok; eksik alanlar varsayılanla doldurulur.
     init(from decoder: Decoder) throws {
@@ -311,7 +313,11 @@ struct Asset: Identifiable, Codable {
         rate = (try? c.decode(Double.self, forKey: .rate)) ?? 0
         start = (try? c.decode(String.self, forKey: .start)) ?? ""
         maturity = (try? c.decode(String.self, forKey: .maturity)) ?? ""
+        paidAt = (try? c.decode(String.self, forKey: .paidAt)) ?? ""
+        installment = (try? c.decode(Double.self, forKey: .installment)) ?? 0
     }
+
+    var isPaid: Bool { kind == .debt && !paidAt.isEmpty }
 
     var displayName: String {
         switch kind {
@@ -353,6 +359,12 @@ struct Bucket: Identifiable {
     let name: String
     let items: [Asset]
     var id: String { name }
+}
+
+struct PaidUndo: Identifiable {
+    let id = UUID()
+    let before: Asset
+    let text: String
 }
 
 struct AddRequest: Identifiable {
@@ -536,6 +548,7 @@ func hitSubtitle(_ h: StockHit) -> String {
 func debtSubtitle(_ a: Asset, base: String) -> String {
     var t: String = base + L(" · borç", " · debt")
     if parseDay(a.maturity) != nil {
+        if a.installment > 0 { t += L(" · aylık ", " · monthly ") + fmtIn(a.installment) }
         t += L(" · son gün ", " · due ") + trDay(a.maturity)
         if let d = daysLeft(a) {
             if d > 0 { t += L(" (\(d) gün kaldı)", " (\(d) days left)") }
@@ -565,6 +578,10 @@ func rowSubtitle(_ a: Asset, base: String) -> String {
 @MainActor
 final class Store: ObservableObject {
     @Published var assets: [Asset] = [] { didSet { save(); Task { await Reminders.sync(assets) } } }
+    /// Tamamen ödenmiş borçlar: hesaplara girmez, "Ödenen borçlar" bölümünde durur
+    @Published var paidDebts: [Asset] = [] { didSet { savePaid() } }
+    /// Son "ödendi" işlemi: birkaç saniye boyunca geri alınabilir
+    @Published var undo: PaidUndo?
     @Published var history: [String: Double] = [:] { didSet { UserDefaults.standard.set(history, forKey: "hist") } }
     @Published var rates: Rates?
     @Published var loading = false
@@ -591,6 +608,8 @@ final class Store: ObservableObject {
         curRaw = UserDefaults.standard.string(forKey: "cur") ?? Kind.tl.rawValue
         if let d = UserDefaults.standard.data(forKey: "assets"),
            let a = try? JSONDecoder().decode([Asset].self, from: d) { assets = a }
+        if let d = UserDefaults.standard.data(forKey: "paidDebts"),
+           let a = try? JSONDecoder().decode([Asset].self, from: d) { paidDebts = a }
         if let h = UserDefaults.standard.dictionary(forKey: "hist") as? [String: Double] { history = h }
         if let d = UserDefaults.standard.data(forKey: "rates"),
            let r = try? JSONDecoder().decode(Rates.self, from: d) { rates = r }
@@ -601,6 +620,12 @@ final class Store: ObservableObject {
     private func save() {
         if let d = try? JSONEncoder().encode(assets) {
             UserDefaults.standard.set(d, forKey: "assets")
+        }
+    }
+
+    private func savePaid() {
+        if let d = try? JSONEncoder().encode(paidDebts) {
+            UserDefaults.standard.set(d, forKey: "paidDebts")
         }
     }
 
@@ -974,6 +999,7 @@ final class Store: ObservableObject {
         pushTasks = [:]
         session = nil
         assets = []
+        paidDebts = []
         history = [:]
         syncError = nil
     }
@@ -1027,7 +1053,9 @@ final class Store: ObservableObject {
             "order": ["integerValue": String(a.order)],
             "rate": ["doubleValue": a.rate],
             "start": ["stringValue": a.start],
-            "maturity": ["stringValue": a.maturity]
+            "maturity": ["stringValue": a.maturity],
+            "paidAt": ["stringValue": a.paidAt],
+            "installment": ["doubleValue": a.installment]
         ]
     }
 
@@ -1049,10 +1077,13 @@ final class Store: ObservableObject {
         let kind = Kind.fromKey(str("kind")) ?? .tl
         let curStr = str("cur")
         let cur = ["tl", "usd", "eur", "gbp"].contains(curStr) ? curStr : "tl"
-        return Asset(id: id, location: str("location"), owner: str("owner"),
-                     kind: kind, amount: num("amount"), typeName: str("typeName"), cur: cur,
-                     symbol: str("symbol"), price: num("price"), cost: num("cost"), order: Int(num("order")),
-                     rate: num("rate"), start: str("start"), maturity: str("maturity"))
+        var a = Asset(id: id, location: str("location"), owner: str("owner"),
+                      kind: kind, amount: num("amount"), typeName: str("typeName"), cur: cur,
+                      symbol: str("symbol"), price: num("price"), cost: num("cost"), order: Int(num("order")),
+                      rate: num("rate"), start: str("start"), maturity: str("maturity"))
+        a.paidAt = str("paidAt")
+        a.installment = num("installment")
+        return a
     }
 
     private func isCancel(_ error: Error) -> Bool {
@@ -1083,15 +1114,16 @@ final class Store: ObservableObject {
             // Henüz buluta gönderilmemiş yerel değişiklikleri koru
             let pending = Set(pushTasks.keys)
             var local: [String: Asset] = [:]
-            for a in assets { local[a.id] = a }
+            for a in assets + paidDebts { local[a.id] = a }
             var merged: [Asset] = all.map { a in
                 pending.contains(a.id) ? (local[a.id] ?? a) : a
             }
             let cloudIDs = Set(all.map { $0.id })
-            for a in assets where pending.contains(a.id) && !cloudIDs.contains(a.id) {
+            for a in assets + paidDebts where pending.contains(a.id) && !cloudIDs.contains(a.id) {
                 merged.append(a)
             }
-            assets = merged
+            assets = merged.filter { !$0.isPaid }
+            paidDebts = merged.filter { $0.isPaid }.sorted { $0.paidAt > $1.paidAt }
             syncError = nil
         } catch {
             if isCancel(error) { return }
@@ -1136,17 +1168,24 @@ final class Store: ObservableObject {
             if delay > 0 { try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000)) }
             if Task.isCancelled { return }
             guard let self else { return }
-            let latest = self.assets.first(where: { $0.id == id }) ?? a
+            let latest = (self.assets + self.paidDebts).first(where: { $0.id == id }) ?? a
             await self.push(latest)
             if !Task.isCancelled { self.pushTasks[id] = nil }
         }
     }
 
     func upsert(_ a: Asset, delay: Double = 0) {
-        if let i = assets.firstIndex(where: { $0.id == a.id }) {
-            assets[i] = a
+        if a.isPaid {
+            assets.removeAll { $0.id == a.id }
+            paidDebts.removeAll { $0.id == a.id }
+            paidDebts.insert(a, at: 0)
         } else {
-            assets.append(a)
+            paidDebts.removeAll { $0.id == a.id }
+            if let i = assets.firstIndex(where: { $0.id == a.id }) {
+                assets[i] = a
+            } else {
+                assets.append(a)
+            }
         }
         schedule(a, delay: delay)
     }
@@ -1155,7 +1194,55 @@ final class Store: ObservableObject {
         pushTasks[id]?.cancel()
         pushTasks[id] = nil
         assets.removeAll { $0.id == id }
+        paidDebts.removeAll { $0.id == id }
         Task { await deleteRemote(id) }
+    }
+
+    // MARK: Borç ödeme
+
+    private func remember(_ before: Asset, _ text: String) {
+        let u = PaidUndo(before: before, text: text)
+        undo = u
+        DispatchQueue.main.asyncAfter(deadline: .now() + 6) { [weak self] in
+            if self?.undo?.id == u.id { self?.undo = nil }
+        }
+    }
+
+    /// Borç tamamen ödendi: hesaplardan çıkar, "Ödenen borçlar"a taşınır
+    func markPaid(_ a: Asset) {
+        var p = a
+        p.paidAt = dayFmt.string(from: Date())
+        upsert(p)
+        remember(a, L("\(a.displayName) ödendi olarak işaretlendi", "\(a.displayName) marked as paid"))
+    }
+
+    /// Bu ayın ödemesi yapıldı: son gün bir ay ileri gider, tutar güncellenir
+    func markMonthPaid(_ a: Asset, newAmount: Double) {
+        var p = a
+        if let due = parseDay(a.maturity),
+           let next = Calendar.current.date(byAdding: .month, value: 1, to: due) {
+            p.maturity = dayFmt.string(from: next)
+        }
+        p.amount = max(0, newAmount)
+        if p.amount <= 0 {
+            markPaid(a)
+            return
+        }
+        upsert(p)
+        remember(a, L("Bu ayki ödeme kaydedildi, yeni son gün \(trDay(p.maturity))", "This month's payment saved; next due \(trDay(p.maturity))"))
+    }
+
+    /// Ödenen borcu yeniden aktif borç yap
+    func unpay(_ a: Asset) {
+        var p = a
+        p.paidAt = ""
+        upsert(p)
+    }
+
+    func undoLast() {
+        guard let u = undo else { return }
+        upsert(u.before)
+        undo = nil
     }
 
     func adjust(_ id: String, by d: Double) {
@@ -2237,6 +2324,11 @@ struct AssetsView: View {
     @State private var mode: ListMode = .loc
     @State private var editing: Asset?
     @State private var adding: AddRequest?
+    @State private var payTarget: Asset?
+    @State private var monthTarget: Asset?
+    @State private var monthAmountStr = ""
+    @State private var paidTarget: Asset?
+    @State private var showPaid = false
 
     var locations: [String] { Array(Set(store.assets.map(\.location))).filter { !$0.isEmpty }.sorted() }
     var owners: [String] { Array(Set(store.assets.map(\.owner))).filter { !$0.isEmpty }.sorted() }
@@ -2290,12 +2382,18 @@ struct AssetsView: View {
                         VStack(spacing: 0) {
                             ForEach(Array(b.items.enumerated()), id: \.element.id) { i, a in
                                 if i > 0 { Divider() }
-                                row(a, in: b.items)
+                                if a.kind == .debt {
+                                    SwipeToPay(onPay: { payTarget = a }) { row(a, in: b.items) }
+                                } else {
+                                    row(a, in: b.items)
+                                }
                             }
                         }
                         .padding(.horizontal, 14)
                         .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
                     }
+
+                    if !store.paidDebts.isEmpty { paidSection }
                 }
                 .padding(.horizontal)
                 .padding(.bottom, 90)
@@ -2313,6 +2411,27 @@ struct AssetsView: View {
             .padding(20)
         }
         .background(Theme.bg.ignoresSafeArea())
+        .overlay(alignment: .bottom) { undoBar }
+        .confirmationDialog(L("Borç ödendi mi?", "Was the debt paid?"), isPresented: payBinding, titleVisibility: .visible, presenting: payTarget) { a in
+            Button(L("Tamamen ödendi", "Fully paid")) { store.markPaid(a) }
+            Button(L("Bu ayki ödendi", "This month paid")) { startMonth(a) }
+            Button(L("Vazgeç", "Cancel"), role: .cancel) {}
+        } message: { a in
+            Text(L("Tamamen ödenen borç hesaplardan çıkar ve \"Ödenen borçlar\"a taşınır. Aylık ödemede son gün bir ay ileri gider.", "A fully paid debt leaves the totals and moves to \"Paid debts\". A monthly payment moves the due date one month ahead."))
+        }
+        .alert(L("Bu ayki ödeme", "This month's payment"), isPresented: monthBinding, presenting: monthTarget) { a in
+            TextField(L("Kalan borç", "Remaining balance"), text: $monthAmountStr)
+                .keyboardType(.numbersAndPunctuation)
+            Button(L("Kaydet", "Save")) { store.markMonthPaid(a, newAmount: numTR(monthAmountStr)) }
+            Button(L("Vazgeç", "Cancel"), role: .cancel) {}
+        } message: { a in
+            Text(monthMessage(a))
+        }
+        .confirmationDialog(L("Ödenen borç", "Paid debt"), isPresented: paidBinding, presenting: paidTarget) { a in
+            Button(L("Tekrar borç yap", "Make it a debt again")) { store.unpay(a) }
+            Button(L("Sil", "Delete"), role: .destructive) { store.remove(a.id) }
+            Button(L("Vazgeç", "Cancel"), role: .cancel) {}
+        }
         .sheet(item: $adding) { req in
             EditView(store: store,
                      asset: Asset(location: req.location, owner: req.owner, kind: .tl, amount: 0),
@@ -2332,6 +2451,99 @@ struct AssetsView: View {
                      onSave: { store.upsert($0) },
                      onSaveAndNew: nil,
                      onDelete: { store.remove(a.id) })
+        }
+    }
+
+    private var payBinding: Binding<Bool> {
+        Binding(get: { payTarget != nil }, set: { if !$0 { payTarget = nil } })
+    }
+
+    private var monthBinding: Binding<Bool> {
+        Binding(get: { monthTarget != nil }, set: { if !$0 { monthTarget = nil } })
+    }
+
+    private var paidBinding: Binding<Bool> {
+        Binding(get: { paidTarget != nil }, set: { if !$0 { paidTarget = nil } })
+    }
+
+    private func startMonth(_ a: Asset) {
+        let rest: Double = a.installment > 0 ? max(0, a.amount - a.installment) : a.amount
+        monthAmountStr = fmtIn(rest)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { monthTarget = a }
+    }
+
+    private func monthMessage(_ a: Asset) -> String {
+        var t: String = L("Kalan borcu kontrol et, gerekirse değiştir.", "Check the remaining balance and change it if needed.")
+        if let due = parseDay(a.maturity), let next = Calendar.current.date(byAdding: .month, value: 1, to: due) {
+            let n: String = trDay(dayFmt.string(from: next))
+            t += L(" Yeni son gün: \(n).", " New due date: \(n).")
+        }
+        return t
+    }
+
+    @ViewBuilder private var undoBar: some View {
+        if let u = store.undo {
+            HStack(spacing: 12) {
+                Text(u.text).font(.subheadline).lineLimit(2)
+                Spacer(minLength: 8)
+                Button(L("Geri al", "Undo")) { withAnimation { store.undoLast() } }
+                    .font(.subheadline.weight(.bold))
+            }
+            .padding(14)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+            .padding(.horizontal, 16)
+            .padding(.bottom, 90)
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+
+    private func paidRow(_ a: Asset) -> some View {
+        Button { paidTarget = a } label: {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(a.displayName).font(.body.weight(.semibold))
+                    Text(L("\(a.owner) · ödendi \(trDay(a.paidAt))", "\(a.owner) · paid \(trDay(a.paidAt))"))
+                        .font(.caption)
+                        .foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Text(store.hidden ? "••••" : amountText(a))
+                    .font(.subheadline)
+                    .foregroundStyle(Theme.muted)
+                    .strikethrough()
+            }
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var paidSection: some View {
+        VStack(spacing: 8) {
+            Button {
+                withAnimation { showPaid.toggle() }
+            } label: {
+                HStack {
+                    Text(L("Ödenen borçlar", "Paid debts")).font(.headline)
+                    Text("\(store.paidDebts.count)").font(.subheadline).foregroundStyle(Theme.muted)
+                    Spacer()
+                    Image(systemName: showPaid ? "chevron.up" : "chevron.down").foregroundStyle(Theme.muted)
+                }
+                .padding(.horizontal, 4)
+                .padding(.top, 16)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if showPaid {
+                VStack(spacing: 0) {
+                    ForEach(Array(store.paidDebts.enumerated()), id: \.element.id) { i, a in
+                        if i > 0 { Divider() }
+                        paidRow(a)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .background(Theme.card, in: RoundedRectangle(cornerRadius: 18))
+            }
         }
     }
 
@@ -2400,6 +2612,65 @@ struct AssetsView: View {
             store.moveAsset(dragged, onto: a.id, in: bucketItems)
             return true
         }
+    }
+}
+
+// MARK: - Sağa kaydırınca "Ödendi"
+
+struct SwipeToPay<Content: View>: View {
+    let onPay: () -> Void
+    @ViewBuilder let content: Content
+    @State private var offset: CGFloat = 0
+    @State private var base: CGFloat = 0
+    private let reveal: CGFloat = 96
+
+    private func close() {
+        withAnimation(.spring(response: 0.3)) { offset = 0 }
+        base = 0
+    }
+
+    private var payButton: some View {
+        Button {
+            close()
+            onPay()
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: "checkmark.circle.fill").font(.title3)
+                Text(L("Ödendi", "Paid")).font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .frame(width: reveal)
+            .frame(maxHeight: .infinity)
+            .background(Color.green)
+        }
+        .buttonStyle(.plain)
+        .opacity(offset > 4 ? 1 : 0)
+    }
+
+    private var drag: some Gesture {
+        DragGesture(minimumDistance: 18)
+            .onChanged { v in
+                let dx: CGFloat = v.translation.width
+                let dy: CGFloat = v.translation.height
+                if abs(dx) < abs(dy) * 1.3 { return }
+                offset = min(max(0, base + dx), reveal + 40)
+            }
+            .onEnded { _ in
+                let target: CGFloat = offset > reveal / 2 ? reveal : 0
+                withAnimation(.spring(response: 0.3)) { offset = target }
+                base = target
+            }
+    }
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            payButton
+            content
+                .background(Theme.card)
+                .offset(x: offset)
+        }
+        .clipped()
+        .simultaneousGesture(drag)
     }
 }
 
@@ -2530,6 +2801,7 @@ struct EditView: View {
     @State private var startDate: Date
     @State private var matDate: Date
     @State private var hasDue: Bool
+    @State private var instStr: String
     @State private var query = ""
     @State private var hits: [StockHit] = []
     @State private var searching = false
@@ -2555,6 +2827,7 @@ struct EditView: View {
         let defMat: Date = Calendar.current.date(byAdding: .month, value: 3, to: Date()) ?? Date()
         _matDate = State(initialValue: parseDay(asset.maturity) ?? defMat)
         _hasDue = State(initialValue: asset.kind == .debt && parseDay(asset.maturity) != nil)
+        _instStr = State(initialValue: asset.installment == 0 ? "" : fmtIn(asset.installment))
         self.locations = locations
         self.owners = owners
         self.customTypes = customTypes
@@ -2677,6 +2950,7 @@ struct EditView: View {
             if a.kind == .debt && hasDue {
                 a.maturity = dayFmt.string(from: matDate)
             }
+            a.installment = (a.kind == .debt && hasDue) ? max(0, numTR(instStr)) : 0
             if a.kind == .deposit {
                 a.rate = max(0, numTR(rateStr))
                 a.start = dayFmt.string(from: startDate)
@@ -2903,6 +3177,11 @@ struct EditView: View {
         if hasDue {
             DatePicker(L("Son gün", "Due date"), selection: $matDate, displayedComponents: .date)
             Text(L("Son günden 1 gün önce sabah 09:00'da bildirim gelir.", "You get a notification at 9:00 AM, 1 day before the due date."))
+                .font(.caption)
+                .foregroundStyle(Theme.muted)
+            label(L("Aylık taksit (isteğe bağlı)", "Monthly installment (optional)"))
+            moneyField($instStr, allowNeg: false)
+            Text(L("Listede borcu sağa kaydırıp \"Bu ayki ödendi\" dersen kalan borç taksit kadar azalır ve son gün bir ay ileri gider.", "Swipe the debt right in the list and choose \"This month paid\": the balance drops by the installment and the due date moves one month ahead."))
                 .font(.caption)
                 .foregroundStyle(Theme.muted)
         }
