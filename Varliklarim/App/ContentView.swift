@@ -2562,7 +2562,7 @@ struct AssetsView: View {
         let base = mode == .loc ? a.owner : a.location
         let sub: String = rowSubtitle(a, base: base)
         HStack(spacing: 8) {
-            Button { editing = a } label: {
+            Button { if !SwipeGuard.recentlyDragged { editing = a } } label: {
                 HStack(spacing: 10) {
                     Circle().fill(a.kind.group.color).frame(width: 10, height: 10)
                     VStack(alignment: .leading, spacing: 2) {
@@ -2585,7 +2585,7 @@ struct AssetsView: View {
                 .buttonStyle(.plain)
             }
 
-            Button { editing = a } label: {
+            Button { if !SwipeGuard.recentlyDragged { editing = a } } label: {
                 VStack(alignment: .trailing, spacing: 2) {
                     Text(store.hidden ? "••••" : amountText(a)).font(.body.weight(.semibold))
                     Text(store.money(store.usd(a))).font(.caption).foregroundStyle(Theme.muted)
@@ -2730,6 +2730,12 @@ struct PayDebtSheet: View {
 
 // MARK: - Sağa kaydırınca "Ödendi"
 
+/// Kaydırma bitince parmağı kaldırmak satırın düzenleme butonunu tetiklemesin
+enum SwipeGuard {
+    static var lastDrag = Date.distantPast
+    static var recentlyDragged: Bool { Date().timeIntervalSince(lastDrag) < 0.5 }
+}
+
 struct SwipeToPay<Content: View>: View {
     let onPay: () -> Void
     @ViewBuilder let content: Content
@@ -2766,9 +2772,17 @@ struct SwipeToPay<Content: View>: View {
                 let dx: CGFloat = v.translation.width
                 let dy: CGFloat = v.translation.height
                 if abs(dx) < abs(dy) * 1.3 { return }
-                offset = min(max(0, base + dx), reveal + 40)
+                SwipeGuard.lastDrag = Date()
+                offset = min(max(0, base + dx), reveal + 60)
             }
             .onEnded { _ in
+                if offset > 4 { SwipeGuard.lastDrag = Date() }
+                // Sonuna kadar kaydırınca doğrudan ödeme seçenekleri açılır
+                if offset > reveal + 35 {
+                    close()
+                    onPay()
+                    return
+                }
                 let target: CGFloat = offset > reveal / 2 ? reveal : 0
                 withAnimation(.spring(response: 0.3)) { offset = target }
                 base = target
@@ -2780,6 +2794,14 @@ struct SwipeToPay<Content: View>: View {
             payButton
             content
                 .background(Theme.card)
+                .overlay {
+                    // Açıkken satıra dokunmak düzenleme yerine kapatır
+                    if offset > 0 {
+                        Color.black.opacity(0.001)
+                            .contentShape(Rectangle())
+                            .onTapGesture { close() }
+                    }
+                }
                 .offset(x: offset)
         }
         .clipped()
