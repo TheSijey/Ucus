@@ -7,6 +7,21 @@ enum Reminders {
     static let scheduleKey = "remindSchedule"
     static let vitaminKey = "remindVitamin"
     static let vitaminMinutesKey = "vitaminMinutes"
+    static let feedKey = "remindFeed"
+    static let feedIntervalKey = "feedIntervalMinutes"
+    static let defaultFeedInterval = 180
+
+    /// Sıradaki beslenmenin yaklaşık zamanı: son beslenmenin başlangıcı + seçilen aralık.
+    static func nextFeed(after last: Entry?) -> Date? {
+        guard let last else { return nil }
+        let minutes = UserDefaults.standard.object(forKey: feedIntervalKey) as? Int ?? defaultFeedInterval
+        return last.start.addingTimeInterval(Double(minutes) * 60)
+    }
+
+    static func intervalText() -> String {
+        let minutes = UserDefaults.standard.object(forKey: feedIntervalKey) as? Int ?? defaultFeedInterval
+        return Fmt.duration(Double(minutes) * 60)
+    }
 
     static func requestPermission() async -> Bool {
         (try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])) ?? false
@@ -28,6 +43,13 @@ enum Reminders {
             let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             requests.append(UNNotificationRequest(identifier: "lb-" + id, content: content,
                                                   trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
+        }
+
+        // Sıradaki beslenme: emzirme devam etmiyorsa ve son beslenme 12 saatten eskiyse kurulmaz.
+        if defaults.bool(forKey: feedKey), store.nursing == nil, let last = store.lastFeed,
+           now.timeIntervalSince(last.start) < 12 * 3600, let due = nextFeed(after: last) {
+            add("feed", "Beslenme zamanı yaklaşıyor",
+                "Son beslenme \(Fmt.time(last.start)) (\(last.kind.title)). Ayarlanan aralık: \(intervalText()).", at: due)
         }
 
         if let birth = store.profile.birthDate {

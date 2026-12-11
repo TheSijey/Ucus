@@ -102,6 +102,7 @@ final class Store: ObservableObject {
         refresh()
         save()
         CloudSync.shared.markDirty(Store.recordName(e.id))
+        Reminders.refresh(self)
     }
 
     func delete(_ entry: Entry) {
@@ -111,6 +112,7 @@ final class Store: ObservableObject {
         refresh()
         save()
         CloudSync.shared.markDirty(Store.recordName(entry.id))
+        Reminders.refresh(self)
     }
 
     // MARK: Hızlı kayıtlar

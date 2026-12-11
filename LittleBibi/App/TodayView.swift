@@ -177,6 +177,18 @@ struct TodayView: View {
                     Text("\(feed.kind.title) · \(feed.detail) · \(Fmt.time(feed.start))")
                         .font(.subheadline)
                         .foregroundStyle(Theme.ink)
+                    if store.nursing == nil, let due = Reminders.nextFeed(after: feed) {
+                        Label(due > now
+                              ? "Sıradaki beslenme yaklaşık \(Fmt.time(due)) · \(Fmt.duration(due.timeIntervalSince(now))) sonra"
+                              : "Sıradaki beslenme zamanı geldi · \(Fmt.time(due))",
+                              systemImage: "clock")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(due > now ? Theme.feedInk : Theme.noteInk)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(due > now ? Theme.feed : Theme.note, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
                     if let last = store.lastNursing, let side = last.lastSide {
                         Text(store.suggestedSide.map { "Sıradaki öneri: \($0.title) · son biten taraf \(side.title)" } ?? "Son emzirilen taraf: \(side.title)")
                             .font(.subheadline.weight(.semibold))

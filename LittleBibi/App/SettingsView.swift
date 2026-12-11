@@ -18,6 +18,8 @@ struct SettingsView: View {
     @AppStorage(Reminders.scheduleKey) private var remindSchedule = false
     @AppStorage(Reminders.vitaminKey) private var remindVitamin = false
     @AppStorage(Reminders.vitaminMinutesKey) private var vitaminMinutes = 9 * 60
+    @AppStorage(Reminders.feedKey) private var remindFeed = false
+    @AppStorage(Reminders.feedIntervalKey) private var feedInterval = Reminders.defaultFeedInterval
 
     var body: some View {
         NavigationStack {
@@ -42,6 +44,12 @@ struct SettingsView: View {
                 }
                 familySection
                 Section {
+                    Picker("Beslenme aralığı", selection: $feedInterval) {
+                        ForEach([120, 150, 180, 210, 240], id: \.self) { m in
+                            Text(Fmt.duration(Double(m) * 60)).tag(m)
+                        }
+                    }
+                    Toggle("Beslenme hatırlatması", isOn: $remindFeed)
                     Toggle("Kontrol ve aşı hatırlatmaları", isOn: $remindSchedule)
                     Toggle("D vitamini hatırlatması", isOn: $remindVitamin)
                     if remindVitamin {
@@ -55,10 +63,12 @@ struct SettingsView: View {
                 } header: {
                     Text("Hatırlatmalar")
                 } footer: {
-                    Text("Kontrol ve aşılar bir gün önce hatırlatılır. D vitamini, o gün \"verildi\" işaretlenmediyse seçtiğiniz saatte hatırlatılır. Hatırlatmalar doğum tarihi girildikten sonra başlar ve her telefonda ayrı açılır.")
+                    Text("Sıradaki beslenme, son beslenmenin başladığı saate bu aralık eklenerek yaklaşık olarak hesaplanır; bebek acıktığını daha erken belli edebilir. Aralığı doktorunuzun ya da ebenizin önerisine göre seçin. Kontrol ve aşılar bir gün önce hatırlatılır. D vitamini, o gün \"verildi\" işaretlenmediyse seçtiğiniz saatte hatırlatılır. Kontrol, aşı ve D vitamini hatırlatmaları doğum tarihi girildikten sonra başlar. Hatırlatmalar her telefonda ayrı açılır.")
                 }
                 .onChange(of: remindSchedule) { _, on in remindersChanged(on) }
                 .onChange(of: remindVitamin) { _, on in remindersChanged(on) }
+                .onChange(of: remindFeed) { _, on in remindersChanged(on) }
+                .onChange(of: feedInterval) { _, _ in Reminders.refresh(store) }
                 .onChange(of: vitaminMinutes) { _, _ in Reminders.refresh(store) }
                 Section {
                     if let exportURL {
