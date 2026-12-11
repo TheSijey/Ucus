@@ -6,6 +6,8 @@ struct NursingView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmDiscard = false
     @State private var burpLogged = false
+    @State private var manual: EditorTarget?
+    @State private var lastBefore: UUID?
 
     private let night = Color(hex: 0x15111C)
     private let panel = Color(hex: 0x261E36)
@@ -66,6 +68,19 @@ struct NursingView: View {
                 .font(.footnote)
                 .foregroundStyle(soft)
 
+            if n == nil {
+                Button {
+                    lastBefore = store.lastNursing?.id
+                    manual = EditorTarget(entry: Entry(kind: .nursing, start: Date().addingTimeInterval(-15 * 60)), isNew: true)
+                } label: {
+                    Label("Sayaç olmadan elle gir", systemImage: "square.and.pencil")
+                        .font(.body.weight(.semibold))
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                }
+                .foregroundStyle(lilac)
+            }
+
             Spacer(minLength: 0)
 
             HStack(spacing: 10) {
@@ -118,6 +133,13 @@ struct NursingView: View {
         .padding(.bottom, 16)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(night.ignoresSafeArea())
+        .sheet(item: $manual, onDismiss: {
+            // Elle kayıt eklendiyse sayaç ekranını da kapat.
+            if store.lastNursing?.id != lastBefore { dismiss() }
+        }) { target in
+            EntryEditor(entry: target.entry, isNew: target.isNew)
+                .environmentObject(store)
+        }
         .confirmationDialog("Bu emzirme kaydedilmeden silinsin mi?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Sil ve kapat", role: .destructive) {
                 store.discardNursing()

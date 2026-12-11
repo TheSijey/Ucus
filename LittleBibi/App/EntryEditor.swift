@@ -40,7 +40,7 @@ struct EntryEditor: View {
             Form {
                 kindSection
                 Section("Zaman") {
-                    DatePicker(original.kind == .sleep ? "Uyudu" : "Saat", selection: $start, in: ...Date())
+                    DatePicker(original.kind == .sleep ? "Uyudu" : (original.kind == .nursing ? "Başladı" : "Saat"), selection: $start, in: ...Date())
                     if original.kind == .sleep {
                         Toggle("Uyandı", isOn: $hasEnd)
                         if hasEnd {
@@ -91,8 +91,8 @@ struct EntryEditor: View {
         switch original.kind {
         case .nursing:
             Section("Süre") {
-                Stepper("Sol: \(leftMin) dk", value: $leftMin, in: 0...180)
-                Stepper("Sağ: \(rightMin) dk", value: $rightMin, in: 0...180)
+                minuteRow("Sol", value: $leftMin)
+                minuteRow("Sağ", value: $rightMin)
                 if leftMin > 0 && rightMin > 0 {
                     Picker("Son emzirilen taraf", selection: $lastSide) {
                         ForEach(Side.allCases) { Text($0.title).tag($0) }
@@ -122,6 +122,23 @@ struct EntryEditor: View {
             }
         case .sleep, .burp:
             EmptyView()
+        }
+    }
+
+    /// Dakika satırı: Stepper tek tek, yanındaki butonlar 5'er dakika değiştirir.
+    private func minuteRow(_ title: String, value: Binding<Int>) -> some View {
+        HStack(spacing: 10) {
+            Text("\(title): \(value.wrappedValue) dk")
+                .monospacedDigit()
+            Spacer()
+            Button("−5") { value.wrappedValue = max(0, value.wrappedValue - 5) }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("\(title) 5 dakika azalt")
+            Button("+5") { value.wrappedValue = min(180, value.wrappedValue + 5) }
+                .buttonStyle(.bordered)
+                .accessibilityLabel("\(title) 5 dakika artır")
+            Stepper("", value: value, in: 0...180)
+                .labelsHidden()
         }
     }
 

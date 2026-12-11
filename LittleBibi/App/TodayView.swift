@@ -229,6 +229,18 @@ struct TodayView: View {
             quickButton("Emzirme", symbol: "heart.fill", kind: .nursing) {
                 showNursing = true
             }
+            .contextMenu {
+                Button {
+                    showNursing = true
+                } label: {
+                    Label("Sayaçla başlat", systemImage: "timer")
+                }
+                Button {
+                    editor = EditorTarget(entry: Entry(kind: .nursing, start: Date().addingTimeInterval(-15 * 60)), isNew: true)
+                } label: {
+                    Label("Elle gir", systemImage: "square.and.pencil")
+                }
+            }
             quickButton("Biberon", symbol: "waterbottle.fill", kind: .bottle) {
                 var e = Entry(kind: .bottle, start: Date())
                 e.amountML = store.lastBottle?.amountML ?? 60
