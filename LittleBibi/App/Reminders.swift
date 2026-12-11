@@ -10,12 +10,25 @@ enum Reminders {
     static let feedKey = "remindFeed"
     static let feedIntervalKey = "feedIntervalMinutes"
     static let defaultFeedInterval = 180
+    static let feedFromEndKey = "feedFromEnd"
 
-    /// Sıradaki beslenmenin yaklaşık zamanı: son beslenmenin başlangıcı + seçilen aralık.
+    /// Aralık bitişten mi sayılıyor (varsayılan: evet).
+    static var countsFromEnd: Bool {
+        UserDefaults.standard.object(forKey: feedFromEndKey) as? Bool ?? true
+    }
+
+    /// Beslenmenin bittiği an; bitiş yoksa başlangıç + emzirme süresi.
+    static func finish(of e: Entry) -> Date {
+        if let end = e.end, end >= e.start { return end }
+        return e.start.addingTimeInterval(Double(e.leftSeconds + e.rightSeconds))
+    }
+
+    /// Sıradaki beslenmenin yaklaşık zamanı: son beslenmenin bitişi (ya da başlangıcı) + seçilen aralık.
     static func nextFeed(after last: Entry?) -> Date? {
         guard let last else { return nil }
         let minutes = UserDefaults.standard.object(forKey: feedIntervalKey) as? Int ?? defaultFeedInterval
-        return last.start.addingTimeInterval(Double(minutes) * 60)
+        let base = countsFromEnd ? finish(of: last) : last.start
+        return base.addingTimeInterval(Double(minutes) * 60)
     }
 
     static func intervalText() -> String {
@@ -49,7 +62,7 @@ enum Reminders {
         if defaults.bool(forKey: feedKey), store.nursing == nil, let last = store.lastFeed,
            now.timeIntervalSince(last.start) < 12 * 3600, let due = nextFeed(after: last) {
             add("feed", "Beslenme zamanı yaklaşıyor",
-                "Son beslenme \(Fmt.time(last.start)) (\(last.kind.title)). Ayarlanan aralık: \(intervalText()).", at: due)
+                "Son beslenme \(Fmt.time(last.start)) (\(last.kind.title)). Ayarlanan aralık: \(intervalText()), \(countsFromEnd ? "bitişten" : "başlangıçtan") sayılıyor.", at: due)
         }
 
         if let birth = store.profile.birthDate {
