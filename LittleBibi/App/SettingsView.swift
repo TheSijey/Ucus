@@ -31,7 +31,7 @@ struct SettingsView: View {
                     TextField("Bebeğin adı", text: $babyName)
                     Toggle("Bebek doğdu", isOn: $born)
                     if born {
-                        DatePicker("Doğum tarihi", selection: $birthDate, in: ...Date(), displayedComponents: .date)
+                        DateRow("Doğum tarihi", selection: $birthDate, in: ...Date(), displayedComponents: .date)
                     }
                     Picker("Cinsiyet", selection: $sex) {
                         Text("Seçilmedi").tag(BabySex?.none)
@@ -67,7 +67,7 @@ struct SettingsView: View {
                     Toggle("Kontrol ve aşı hatırlatmaları", isOn: $remindSchedule)
                     Toggle("D vitamini hatırlatması", isOn: $remindVitamin)
                     if remindVitamin {
-                        DatePicker("Saat", selection: Binding(
+                        DateRow("Saat", selection: Binding(
                             get: { Calendar.current.date(bySettingHour: vitaminMinutes / 60, minute: vitaminMinutes % 60, second: 0, of: Date()) ?? Date() },
                             set: { d in
                                 let c = Calendar.current.dateComponents([.hour, .minute], from: d)

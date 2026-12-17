@@ -69,7 +69,7 @@ struct AppointmentEditor: View {
             Form {
                 Section {
                     TextField(placeholder, text: $appointment.title)
-                    DatePicker("Tarih ve saat", selection: $appointment.date, displayedComponents: [.date, .hourAndMinute])
+                    DateRow("Tarih ve saat", selection: $appointment.date, displayedComponents: [.date, .hourAndMinute])
                     TextField("Doktor ya da yer (isteğe bağlı)", text: $appointment.place)
                 }
                 Section {

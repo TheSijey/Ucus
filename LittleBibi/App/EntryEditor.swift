@@ -40,11 +40,11 @@ struct EntryEditor: View {
             Form {
                 kindSection
                 Section("Zaman") {
-                    DatePicker(original.kind == .sleep ? "Uyudu" : (original.kind == .nursing ? "Başladı" : "Saat"), selection: $start, in: ...Date())
+                    DateRow(original.kind == .sleep ? "Uyudu" : (original.kind == .nursing ? "Başladı" : "Saat"), selection: $start, in: ...Date())
                     if original.kind == .sleep {
                         Toggle("Uyandı", isOn: $hasEnd)
                         if hasEnd {
-                            DatePicker("Uyandı", selection: $end, in: start...max(start, Date()))
+                            DateRow("Uyandı", selection: $end, in: start...max(start, Date()))
                         }
                     }
                 }

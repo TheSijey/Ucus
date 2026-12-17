@@ -173,7 +173,7 @@ private struct GiftEditor: View {
                     }
                 }
                 Section {
-                    DatePicker("Tarih", selection: $gift.date, in: ...Date(), displayedComponents: .date)
+                    DateRow("Tarih", selection: $gift.date, in: ...Date(), displayedComponents: .date)
                     Toggle("Teşekkür edildi", isOn: $gift.thanked)
                     TextField("Not (isteğe bağlı)", text: $gift.note, axis: .vertical)
                         .lineLimit(1...4)

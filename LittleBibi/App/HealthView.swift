@@ -854,7 +854,7 @@ private struct MeasurementEditor: View {
         NavigationStack {
             Form {
                 Section {
-                    DatePicker("Tarih", selection: $date, in: ...Date(), displayedComponents: .date)
+                    DateRow("Tarih", selection: $date, in: ...Date(), displayedComponents: .date)
                 }
                 Section {
                     field("Kilo (kg)", text: $weight, hint: "ör. 3,45")

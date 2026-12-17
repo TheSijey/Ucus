@@ -99,7 +99,7 @@ struct OnboardingView: View {
                     TextField("Bebeğin adı (isteğe bağlı)", text: $babyName)
                     Toggle("Bebek doğdu", isOn: $born)
                     if born {
-                        DatePicker("Doğum tarihi", selection: $birthDate, in: ...Date(), displayedComponents: .date)
+                        DateRow("Doğum tarihi", selection: $birthDate, in: ...Date(), displayedComponents: .date)
                     }
                 }
                 Section {
