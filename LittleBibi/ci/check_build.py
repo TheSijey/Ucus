@@ -139,3 +139,23 @@ builds = api("GET", "/v1/builds" + q({"filter[app]": app["id"], "sort": "-upload
 for b in builds:
     a = b["attributes"]
     print(a["version"], a["processingState"], a.get("uploadedDate"), "expired" if a.get("expired") else "")
+
+# TestFlight durumu ve gruplar
+groups = api("GET", "/v1/apps/" + app["id"] + "/betaGroups")["data"]
+for g in groups:
+    ga = g["attributes"]
+    gb = api("GET", "/v1/betaGroups/" + g["id"] + "/builds" + q({"limit": 5}))["data"]
+    print("Grup:", ga["name"], "| iç:", ga.get("isInternalGroup"), "| otomatik:", ga.get("hasAccessToAllBuilds"),
+          "| derlemeler:", [x["attributes"]["version"] for x in gb])
+for b in builds[:2]:
+    d = api("GET", "/v1/builds/" + b["id"] + "/buildBetaDetail")["data"]["attributes"]
+    print("Derleme", b["attributes"]["version"], "iç durum:", d.get("internalBuildState"), "| dış:", d.get("externalBuildState"),
+          "| uyumluluk:", b["attributes"].get("usesNonExemptEncryption"))
+if os.environ.get("LB_FIX"):
+    new = builds[0]
+    for g in groups:
+        if g["attributes"].get("isInternalGroup"):
+            gb = api("GET", "/v1/betaGroups/" + g["id"] + "/builds" + q({"limit": 5}))["data"]
+            if not any(x["id"] == new["id"] for x in gb):
+                api("POST", "/v1/betaGroups/" + g["id"] + "/relationships/builds", {"data": [{"type": "builds", "id": new["id"]}]})
+                print("Derleme gruba eklendi:", g["attributes"]["name"])
