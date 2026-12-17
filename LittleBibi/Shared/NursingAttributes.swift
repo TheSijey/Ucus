@@ -14,6 +14,10 @@ struct NursingAttributes: ActivityAttributes {
     }
 
     var babyName: String
+    /// Emzirme ailede başka bir telefonda sürüyorsa, onu başlatanın adı. Bu telefondaysa nil.
+    var remoteAuthor: String? = nil
+
+    var isRemote: Bool { remoteAuthor != nil }
 }
 
 extension NursingAttributes.ContentState {

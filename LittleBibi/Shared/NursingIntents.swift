@@ -1,0 +1,29 @@
+import AppIntents
+import Foundation
+
+/// Kilit ekranı ve Dynamic Island'daki emzirme butonları.
+/// Widget eklentisinde de derlenir ama çalıştığında uygulamanın içinde çalışır (LiveActivityIntent).
+struct NursingControlIntent: LiveActivityIntent {
+    static var title: LocalizedStringResource = "Emzirme sayacı"
+    static var description = IntentDescription("Emzirme sayacını duraklatır, memeyi değiştirir ya da bitirir.")
+    static var isDiscoverable: Bool = false
+
+    /// "toggle": duraklat/devam, "switch": diğer meme, "finish": bitir.
+    @Parameter(title: "İşlem")
+    var action: String
+
+    init() {
+        action = "toggle"
+    }
+
+    init(action: String) {
+        self.action = action
+    }
+
+    func perform() async throws -> some IntentResult {
+        #if LB_APP
+        await NursingControl.handle(action)
+        #endif
+        return .result()
+    }
+}

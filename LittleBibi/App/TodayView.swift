@@ -170,14 +170,14 @@ struct TodayView: View {
                 Text("Son beslenme")
                     .font(.footnote.weight(.semibold))
                     .foregroundStyle(Theme.muted)
-                if let feed = store.lastFeed {
-                    Text(Fmt.ago(feed.start, now: now))
+                if let meal = store.lastMeal {
+                    Text(Fmt.ago(meal.start, now: now))
                         .font(.system(.largeTitle, design: .rounded).weight(.bold))
                         .foregroundStyle(Theme.ink)
-                    Text("\(feed.kind.title) · \(feed.detail) · \(Fmt.time(feed.start))")
+                    Text("\(Fmt.time(meal.start)) öğün · \(meal.detail)")
                         .font(.subheadline)
                         .foregroundStyle(Theme.ink)
-                    if store.nursing == nil, let due = Reminders.nextFeed(after: feed) {
+                    if store.nursing == nil, let due = Reminders.nextFeed(after: meal) {
                         Label(due > now
                               ? "Sıradaki beslenme yaklaşık \(Fmt.time(due)) · \(Fmt.duration(due.timeIntervalSince(now))) sonra"
                               : "Sıradaki beslenme zamanı geldi · \(Fmt.time(due))",
@@ -303,13 +303,13 @@ struct TodayView: View {
                         .foregroundStyle(Theme.muted)
                 }
                 LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    metric("\(s.feedCount) beslenme", feedDetail(s), kind: .nursing)
+                    metric("\(s.mealCount) öğün", feedDetail(s), kind: .nursing)
                     metric("\(s.diapers) bez", "\(s.wet) ıslak · \(s.dirty) kirli", kind: .diaper)
                     metric(s.sleepSeconds > 0 ? Fmt.duration(s.sleepSeconds) : "Uyku yok", "Uyku", kind: .sleep)
                     metric("\(s.burps) kez", "Gaz", kind: .burp)
                 }
                 Divider().overlay(Theme.line)
-                Text("Bugün toplam: \(day.feedCount) beslenme · \(day.wet) ıslak, \(day.dirty) kirli bez · uyku \(day.sleepSeconds > 0 ? Fmt.duration(day.sleepSeconds) : "yok")")
+                Text("Bugün toplam: \(day.mealCount) öğün · \(day.wet) ıslak, \(day.dirty) kirli bez · uyku \(day.sleepSeconds > 0 ? Fmt.duration(day.sleepSeconds) : "yok")")
                     .font(.footnote)
                     .foregroundStyle(Theme.muted)
             }
@@ -351,11 +351,12 @@ struct TodayView: View {
                     .font(.subheadline)
                     .foregroundStyle(Theme.muted)
             } else {
+                let joined = store.mealContinuations
                 ForEach(items) { entry in
                     Button {
                         editor = EditorTarget(entry: entry, isNew: false)
                     } label: {
-                        EntryRow(entry: entry)
+                        EntryRow(entry: entry, sameMeal: joined.contains(entry.id))
                             .padding(12)
                             .background(Theme.card, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     }

@@ -40,14 +40,39 @@ struct HealthView: View {
 
 private struct ScheduleList: View {
     @EnvironmentObject private var store: Store
+    @State private var editing: AppointmentTarget?
+
+    struct AppointmentTarget: Identifiable {
+        let appointment: Appointment
+        let isNew: Bool
+        var id: UUID { appointment.id }
+    }
 
     var body: some View {
-        if let birth = store.profile.birthDate {
-            let now = Date()
-            let rows = Schedule.items.map { (item: $0, due: $0.due(birth: birth)) }
-            let open = rows.filter { !store.isDone($0.item.key) }
-            let done = rows.filter { store.isDone($0.item.key) }
-            List {
+        let now = Date()
+        let upcoming = store.appointments.filter { $0.date >= now.addingTimeInterval(-3600) }
+        let past = store.appointments.filter { $0.date < now.addingTimeInterval(-3600) }.reversed()
+        List {
+            Section {
+                ForEach(upcoming) { a in
+                    Button { editing = AppointmentTarget(appointment: a, isNew: false) } label: {
+                        AppointmentRow(appointment: a, now: now)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button {
+                    editing = AppointmentTarget(appointment: AppointmentEditor.blank(), isNew: true)
+                } label: {
+                    Label("Randevu ekle", systemImage: "plus.circle.fill")
+                        .font(.body.weight(.semibold))
+                }
+            } header: {
+                Text("Randevular")
+            }
+            if let birth = store.profile.birthDate {
+                let rows = Schedule.items.map { (item: $0, due: $0.due(birth: birth)) }
+                let open = rows.filter { !store.isDone($0.item.key) }
+                let done = rows.filter { store.isDone($0.item.key) }
                 Section {
                     vitaminRow
                 } header: {
@@ -60,7 +85,7 @@ private struct ScheduleList: View {
                 } header: {
                     Text("Sıradaki kontroller ve aşılar")
                 } footer: {
-                    Text("Sağlık Bakanlığı'nın bebek izlem ve aşı takvimine göre hazırlanmıştır. Kesin tarihleri ve aşıları aile hekiminiz belirler.")
+                    Text("Sağlık Bakanlığı'nın bebek izlem ve aşı takvimine göre hazırlanmıştır. Kesin tarihleri ve aşıları aile hekiminiz belirler. Bir kontrolün randevusunu aldıysanız basılı tutup \"Randevu ekle\"yi seçin.")
                 }
                 if !done.isEmpty {
                     Section("Tamamlananlar") {
@@ -69,11 +94,30 @@ private struct ScheduleList: View {
                         }
                     }
                 }
+            } else {
+                Section {
+                    Text("Ayarlar'da \"Bebek doğdu\"yu açıp doğum tarihini girdiğinizde kontrol ve aşı takvimi burada oluşur.")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                } header: {
+                    Text("Kontroller ve aşılar")
+                }
             }
-            .scrollContentBackground(.hidden)
-        } else {
-            ContentUnavailableView("Takvim doğumla başlar", systemImage: "calendar.badge.clock",
-                                   description: Text("Ayarlar'da \"Bebek doğdu\"yu açıp doğum tarihini girdiğinizde kontrol ve aşı takvimi burada oluşur."))
+            if !past.isEmpty {
+                Section("Geçmiş randevular") {
+                    ForEach(Array(past)) { a in
+                        Button { editing = AppointmentTarget(appointment: a, isNew: false) } label: {
+                            AppointmentRow(appointment: a, now: now)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+        .scrollContentBackground(.hidden)
+        .sheet(item: $editing) { target in
+            AppointmentEditor(appointment: target.appointment, isNew: target.isNew)
+                .environmentObject(store)
         }
     }
 
@@ -115,13 +159,39 @@ private struct ScheduleList: View {
                     Text(item.detail)
                         .font(.footnote)
                         .foregroundStyle(Theme.muted)
-                    Text(done ? Fmt.date(due) : "\(Fmt.date(due)) · \(Fmt.relativeDay(due, now: now))")
-                        .font(.footnote.weight(.semibold))
-                        .foregroundStyle(!done && due < Calendar.current.startOfDay(for: now) ? Theme.noteInk : Theme.sleepInk)
+                    if let a = store.appointment(for: item.key) {
+                        Label("Randevu: \(Fmt.dateTime(a.date))\(a.place.isEmpty ? "" : " · \(a.place)")", systemImage: "stethoscope")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(Theme.sleepInk)
+                    } else {
+                        Text(done ? Fmt.date(due) : "\(Fmt.date(due)) · \(Fmt.relativeDay(due, now: now))")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(!done && due < Calendar.current.startOfDay(for: now) ? Theme.noteInk : Theme.sleepInk)
+                    }
                 }
             }
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if let a = store.appointment(for: item.key) {
+                Button {
+                    editing = AppointmentTarget(appointment: a, isNew: false)
+                } label: {
+                    Label("Randevuyu düzenle", systemImage: "stethoscope")
+                }
+            } else {
+                Button {
+                    editing = AppointmentTarget(appointment: AppointmentEditor.blank(scheduleKey: item.key), isNew: true)
+                } label: {
+                    Label("Randevu ekle", systemImage: "calendar.badge.plus")
+                }
+            }
+            Button {
+                store.setDone(item.key, !done)
+            } label: {
+                Label(done ? "Yapılmadı olarak işaretle" : "Yapıldı olarak işaretle", systemImage: done ? "circle" : "checkmark.circle")
+            }
+        }
         .accessibilityHint(done ? "Yapılmadı olarak işaretle" : "Yapıldı olarak işaretle")
     }
 }

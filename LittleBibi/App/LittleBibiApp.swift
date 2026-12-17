@@ -3,7 +3,7 @@ import SwiftUI
 @main
 struct LittleBibiApp: App {
     @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @StateObject private var store = Store()
+    @StateObject private var store = Store.shared
 
     var body: some Scene {
         WindowGroup {

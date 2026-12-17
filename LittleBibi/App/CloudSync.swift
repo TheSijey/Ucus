@@ -251,6 +251,7 @@ final class CloudSync: ObservableObject {
                 state.lastSync = Date()
                 persist()
                 message = nil
+                await ensureSubscription()
             } catch {
                 persist()
                 report(error)
@@ -326,6 +327,22 @@ final class CloudSync: ObservableObject {
         if let failure { throw failure }
     }
 
+    /// Diğer telefon bir şey değiştirdiğinde iCloud'un bu telefonu sessiz bildirimle uyandırması için.
+    private func ensureSubscription() async {
+        let key = "cloudSubscription-" + state.role.rawValue + "-" + state.ownerName
+        guard state.role != .none, !UserDefaults.standard.bool(forKey: key) else { return }
+        let subscription = CKDatabaseSubscription(subscriptionID: "family-changes")
+        let info = CKSubscription.NotificationInfo()
+        info.shouldSendContentAvailable = true
+        subscription.notificationInfo = info
+        do {
+            _ = try await database.save(subscription)
+            UserDefaults.standard.set(true, forKey: key)
+        } catch {
+            // Bir sonraki eşitlemede yeniden denenir; uygulama açıkken eşitleme zaten sürüyor.
+        }
+    }
+
     private func ensureAccount() async throws {
         let status = try await container.accountStatus()
         guard status == .available else { throw SyncError.noAccount }
@@ -384,6 +401,19 @@ final class CloudSync: ObservableObject {
 // MARK: Davet linkine dokunulduğunda
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        _ = Store.shared
+        application.registerForRemoteNotifications()
+        return true
+    }
+
+    /// iCloud'dan gelen sessiz bildirim: diğer telefonda bir şey değişti.
+    func application(_ application: UIApplication, didReceiveRemoteNotification userInfo: [AnyHashable: Any]) async -> UIBackgroundFetchResult {
+        _ = Store.shared
+        await CloudSync.shared.sync()
+        return .newData
+    }
+
     func application(
         _ application: UIApplication,
         configurationForConnecting connectingSceneSession: UISceneSession,

@@ -194,6 +194,13 @@ def main():
                if b["attributes"]["identifier"] == identifier]
         if not ids:
             sys.exit(f"Paket kimliği bulunamadı: {identifier}")
+        if identifier == "com.cengiz.bebek":
+            caps = api("GET", "/v1/bundleIds/" + ids[0]["id"] + "/bundleIdCapabilities").get("data", [])
+            if not any(c["attributes"].get("capabilityType") == "PUSH_NOTIFICATIONS" for c in caps):
+                api("POST", "/v1/bundleIdCapabilities", {"data": {"type": "bundleIdCapabilities",
+                    "attributes": {"capabilityType": "PUSH_NOTIFICATIONS"},
+                    "relationships": {"bundleId": {"data": {"type": "bundleIds", "id": ids[0]["id"]}}}}})
+                print("Bildirim (Push) yeteneği açıldı:", identifier)
         for old in api("GET", "/v1/profiles" + q({"filter[name]": name, "limit": 200})).get("data", []):
             if old["attributes"]["name"] == name:
                 api("DELETE", "/v1/profiles/" + old["id"])

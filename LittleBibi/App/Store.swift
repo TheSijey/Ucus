@@ -5,6 +5,9 @@ import SwiftUI
 /// Uygulamanın tüm verisi. Tek bir JSON dosyasında, cihazda saklanır.
 @MainActor
 final class Store: ObservableObject {
+    /// Tek örnek: kilit ekranı butonları ve arka plan bildirimleri de aynı veriyi kullanır.
+    static let shared = Store()
+
     private struct Database: Codable {
         var profile: Profile
         var entries: [Entry]
@@ -15,6 +18,7 @@ final class Store: ObservableObject {
         var marks: [ScheduleMark]?
         var vitamins: [VitaminMark]?
         var photos: [Photo]?
+        var appointments: [Appointment]?
     }
 
     /// Silinmemiş kayıtlar, en yeni en üstte.
@@ -29,6 +33,7 @@ final class Store: ObservableObject {
     @Published private(set) var marksRaw: [ScheduleMark] = []
     @Published private(set) var vitaminsRaw: [VitaminMark] = []
     @Published private(set) var photosRaw: [Photo] = []
+    @Published private(set) var appointmentsRaw: [Appointment] = []
     /// Ailedeki başka bir telefonda devam eden emzirme.
     @Published private(set) var remoteNursing: SharedNursing?
 
@@ -44,7 +49,7 @@ final class Store: ObservableObject {
         return id
     }()
 
-    init() {
+    private init() {
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         fileURL = dir.appendingPathComponent("littlebibi.json")
@@ -59,9 +64,10 @@ final class Store: ObservableObject {
             marksRaw = db.marks ?? []
             vitaminsRaw = db.vitamins ?? []
             photosRaw = db.photos ?? []
+            appointmentsRaw = db.appointments ?? []
         }
         refresh()
-        NursingActivity.sync(nursing, babyName: profile.babyName)
+        NursingActivity.sync(self)
         CloudSync.shared.attach(self)
     }
 
@@ -71,7 +77,8 @@ final class Store: ObservableObject {
 
     private func save() {
         let db = Database(profile: profile, entries: all, nursing: nursing, gifts: giftsRaw, questions: questionsRaw,
-                          measurements: measurementsRaw, marks: marksRaw, vitamins: vitaminsRaw, photos: photosRaw)
+                          measurements: measurementsRaw, marks: marksRaw, vitamins: vitaminsRaw, photos: photosRaw,
+                          appointments: appointmentsRaw)
         guard let data = try? JSONEncoder().encode(db) else { return }
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
@@ -139,6 +146,22 @@ final class Store: ObservableObject {
     // MARK: Özetler
 
     var lastFeed: Entry? { entries.first { $0.isFeed } }
+
+    /// Bir önceki beslenmeyle aynı öğüne sayılan kayıtlar (öğünün ilki hariç).
+    var mealContinuations: Set<UUID> {
+        var ids = Set<UUID>()
+        for meal in Meals.group(entries) {
+            for e in meal.entries.dropFirst() { ids.insert(e.id) }
+        }
+        return ids
+    }
+
+    /// En son öğün (yakın beslenmeler birlikte). Son 12 saatin beslenmelerine bakar.
+    var lastMeal: Meal? {
+        guard let last = lastFeed else { return nil }
+        let from = last.start.addingTimeInterval(-12 * 3600)
+        return Meals.group(entries.filter { $0.isFeed && $0.start >= from }).first
+    }
     var lastNursing: Entry? { entries.first { $0.kind == .nursing } }
     var lastDiaper: Entry? { entries.first { $0.kind == .diaper } }
     var lastBottle: Entry? { entries.first { $0.kind == .bottle } }
@@ -158,6 +181,13 @@ final class Store: ObservableObject {
         n.side = side
         if !wasRunningHere { n.runningSince = now }
         setNursing(n)
+    }
+
+    /// Diğer memeye geç ve sayacı orada başlat.
+    func nursingSwitchSide() {
+        guard let n = nursing else { return }
+        let other: Side = n.side == .left ? .right : .left
+        nursingTap(other)
     }
 
     func nursingPauseResume() {
@@ -195,7 +225,7 @@ final class Store: ObservableObject {
         nursing = n
         sharedNursingModified = Date()
         save()
-        NursingActivity.sync(n, babyName: profile.babyName)
+        NursingActivity.sync(self)
         CloudSync.shared.markDirty(Store.nursingRecordName)
     }
 
@@ -245,6 +275,28 @@ final class Store: ObservableObject {
 
     func isDone(_ key: String) -> Bool {
         marksRaw.contains { $0.key == key && !$0.deleted && $0.doneAt != nil }
+            || appointments.contains { $0.scheduleKey == key && $0.date < Date() }
+    }
+
+    /// Takvimdeki kontrole bağlanmış randevu.
+    func appointment(for key: String) -> Appointment? {
+        appointments.filter { $0.scheduleKey == key }.max { $0.date < $1.date }
+    }
+
+    // MARK: Randevular
+
+    var appointments: [Appointment] { appointmentsRaw.filter { !$0.deleted }.sorted { $0.date < $1.date } }
+
+    func save(_ appointment: Appointment) {
+        put(appointment, in: \.appointmentsRaw)
+        Reminders.refresh(self)
+    }
+
+    func remove(_ appointment: Appointment) {
+        var a = appointment
+        a.deleted = true
+        put(a, in: \.appointmentsRaw)
+        Reminders.refresh(self)
     }
 
     func setDone(_ key: String, _ done: Bool) {
@@ -295,6 +347,7 @@ final class Store: ObservableObject {
     var hasAnyRecords: Bool {
         !entries.isEmpty || !gifts.isEmpty || !questions.isEmpty || !measurements.isEmpty
             || marksRaw.contains { !$0.deleted } || vitaminsRaw.contains { !$0.deleted } || photosRaw.contains { !$0.deleted } || nursing != nil
+            || appointmentsRaw.contains { !$0.deleted }
     }
 
     /// Deneme kayıtlarını siler. Silinenler "silindi" işaretiyle eşitlenir ki diğer telefondan da kalksın.
@@ -319,6 +372,7 @@ final class Store: ObservableObject {
         wipe(&marksRaw)
         wipe(&vitaminsRaw)
         wipe(&photosRaw)
+        wipe(&appointmentsRaw)
         refresh()
         save()
         for name in names { CloudSync.shared.markDirty(name) }
@@ -337,6 +391,7 @@ final class Store: ObservableObject {
         var names = all.map { Store.recordName($0.id) }
         names += giftsRaw.map(\.recordName) + questionsRaw.map(\.recordName) + measurementsRaw.map(\.recordName)
         names += marksRaw.map(\.recordName) + vitaminsRaw.map(\.recordName) + photosRaw.map(\.recordName)
+        names += appointmentsRaw.map(\.recordName)
         if profile.babyModified != nil { names.append(Store.profileRecordName) }
         return names
     }
@@ -363,6 +418,7 @@ final class Store: ObservableObject {
         case "s-": return encode(marksRaw.first { $0.recordName == name })
         case "v-": return encode(vitaminsRaw.first { $0.recordName == name })
         case "p-": return encode(photosRaw.first { $0.recordName == name })
+        case "a-": return encode(appointmentsRaw.first { $0.recordName == name })
         default: return nil
         }
     }
@@ -403,6 +459,7 @@ final class Store: ObservableObject {
             if name == Store.nursingRecordName {
                 if let rn = try? decoder.decode(SharedNursing.self, from: record.data), rn.device != Store.deviceID {
                     remoteNursing = rn.active == nil ? nil : rn
+                    NursingActivity.sync(self)
                     if rn.modified > sharedNursingModified { won.insert(name) }
                 }
                 continue
@@ -428,6 +485,7 @@ final class Store: ObservableObject {
             case "s-": if merge(record.data, as: ScheduleMark.self, into: \.marksRaw) { won.insert(name) }
             case "v-": if merge(record.data, as: VitaminMark.self, into: \.vitaminsRaw) { won.insert(name) }
             case "p-": if merge(record.data, as: Photo.self, into: \.photosRaw) { won.insert(name) }
+            case "a-": if merge(record.data, as: Appointment.self, into: \.appointmentsRaw) { won.insert(name) }
             default: continue
             }
         }
@@ -474,32 +532,75 @@ final class Store: ObservableObject {
 }
 
 /// Emzirme sayacını kilit ekranında ve Dynamic Island'da gösterir.
+/// Bu telefonda emzirme varsa onu, yoksa ailede başka telefonda devam eden emzirmeyi gösterir.
 @MainActor
 enum NursingActivity {
-    static func sync(_ n: ActiveNursing?, babyName: String) {
-        Task { @MainActor in
-            guard let n, n.side != nil else {
-                for a in Activity<NursingAttributes>.activities {
-                    await a.end(nil, dismissalPolicy: .immediate)
-                }
-                return
-            }
-            let state = NursingAttributes.ContentState(
-                side: n.side?.rawValue ?? "",
-                runningSince: n.runningSince,
-                left: n.left,
-                right: n.right
-            )
-            let content = ActivityContent(state: state, staleDate: nil)
-            if let current = Activity<NursingAttributes>.activities.first {
-                await current.update(content)
-            } else if ActivityAuthorizationInfo().areActivitiesEnabled {
-                _ = try? Activity.request(
-                    attributes: NursingAttributes(babyName: babyName),
-                    content: content,
-                    pushType: nil
-                )
+    private static var task: Task<Void, Never>?
+
+    static func sync(_ store: Store) {
+        let local = store.nursing
+        let remote = store.remoteNursing
+        let name = store.profile.babyName
+        let previous = task
+        task = Task { @MainActor in
+            await previous?.value
+            await update(local: local, remote: remote, babyName: name)
+        }
+    }
+
+    /// Bekleyen güncellemenin bitmesini bekler (kilit ekranı butonları için).
+    static func flush() async {
+        await task?.value
+    }
+
+    private static func update(local: ActiveNursing?, remote: SharedNursing?, babyName: String) async {
+        var state: NursingAttributes.ContentState?
+        var author: String?
+        if let n = local, let side = n.side {
+            state = .init(side: side.rawValue, runningSince: n.runningSince, left: n.left, right: n.right)
+        } else if let r = remote, let n = r.active, let side = n.side,
+                  Date().timeIntervalSince(n.startedAt) < 4 * 3600 {
+            state = .init(side: side.rawValue, runningSince: n.runningSince, left: n.left, right: n.right)
+            author = r.author.isEmpty ? "Ailenizden biri" : r.author
+        }
+        let activities = Activity<NursingAttributes>.activities
+        guard let state else {
+            for a in activities { await a.end(nil, dismissalPolicy: .immediate) }
+            return
+        }
+        let content = ActivityContent(state: state, staleDate: nil)
+        let isRemote = author != nil
+        var kept = false
+        for a in activities {
+            if !kept, a.attributes.isRemote == isRemote {
+                await a.update(content)
+                kept = true
+            } else {
+                await a.end(nil, dismissalPolicy: .immediate)
             }
         }
+        if !kept, ActivityAuthorizationInfo().areActivitiesEnabled {
+            _ = try? Activity.request(
+                attributes: NursingAttributes(babyName: babyName, remoteAuthor: author),
+                content: content,
+                pushType: nil
+            )
+        }
+    }
+}
+
+/// Kilit ekranındaki emzirme butonlarından gelen komutlar.
+@MainActor
+enum NursingControl {
+    static func handle(_ action: String) async {
+        let store = Store.shared
+        switch action {
+        case "toggle": store.nursingPauseResume()
+        case "switch": store.nursingSwitchSide()
+        case "finish": store.finishNursing()
+        default: break
+        }
+        await NursingActivity.flush()
+        await CloudSync.shared.sync()
     }
 }

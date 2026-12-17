@@ -72,6 +72,12 @@ struct Entry: Identifiable, Codable, Equatable {
 
     var isFeed: Bool { kind == .nursing || kind == .bottle }
 
+    /// Kaydın bittiği an: bitiş yoksa başlangıç + emzirme süresi.
+    var finish: Date {
+        if let end, end >= start { return end }
+        return start.addingTimeInterval(Double(leftSeconds + rightSeconds))
+    }
+
     /// Listelerde gösterilen kısa açıklama.
     var detail: String {
         switch kind {
@@ -170,10 +176,12 @@ struct Summary {
     var sleepSeconds = 0.0
     var burps = 0
 
-    var feedCount: Int { nursingCount + bottleCount }
+    /// Yakın beslenmeler tek öğün sayılır (bkz. Meals).
+    var mealCount = 0
 
     static func make(_ entries: [Entry], from: Date, to: Date) -> Summary {
         var s = Summary()
+        s.mealCount = Meals.group(entries.filter { $0.isFeed && $0.start >= from && $0.start <= to }).count
         for e in entries {
             if e.kind == .sleep {
                 let a = max(e.start, from)
@@ -201,6 +209,55 @@ struct Summary {
             }
         }
         return s
+    }
+}
+
+/// Birbirine yakın beslenmelerden oluşan tek öğün (ör. iki meme + biberon).
+struct Meal: Identifiable {
+    /// Eskiden yeniye.
+    var entries: [Entry]
+
+    var id: UUID { entries[0].id }
+    var start: Date { entries[0].start }
+    var end: Date { entries.map(\.finish).max() ?? start }
+
+    var detail: String {
+        entries.map { e in
+            e.kind == .bottle ? "Biberon \(e.detail)" : e.detail
+        }
+        .filter { !$0.isEmpty }
+        .joined(separator: " + ")
+    }
+
+    var title: String {
+        let kinds = Set(entries.map(\.kind))
+        if kinds.count > 1 { return "Emzirme + biberon" }
+        return entries[0].kind.title
+    }
+}
+
+enum Meals {
+    static let gapKey = "mealGapMinutes"
+    static let defaultGap = 30
+
+    /// Bir beslenme öncekinin bitişinden bu kadar dakika içinde başladıysa aynı öğündür. 0: gruplama kapalı.
+    static var gapMinutes: Int {
+        UserDefaults.standard.object(forKey: gapKey) as? Int ?? defaultGap
+    }
+
+    /// Beslenmeleri öğünlere ayırır. Sonuç en yeni öğün en üstte.
+    static func group(_ feeds: [Entry]) -> [Meal] {
+        let gap = Double(gapMinutes) * 60
+        var meals: [Meal] = []
+        for e in feeds.filter(\.isFeed).sorted(by: { $0.start < $1.start }) {
+            if gap > 0, var last = meals.last, e.start.timeIntervalSince(last.end) <= gap {
+                last.entries.append(e)
+                meals[meals.count - 1] = last
+            } else {
+                meals.append(Meal(entries: [e]))
+            }
+        }
+        return meals.reversed()
     }
 }
 

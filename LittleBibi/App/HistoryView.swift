@@ -22,6 +22,7 @@ struct HistoryView: View {
                 if store.entries.isEmpty {
                     ContentUnavailableView("Henüz kayıt yok", systemImage: "calendar", description: Text("Kayıtlar eklendikçe burada gün gün listelenir."))
                 } else {
+                    let joined = store.mealContinuations
                     List {
                         ForEach(groups) { group in
                             Section {
@@ -29,7 +30,7 @@ struct HistoryView: View {
                                     Button {
                                         editor = EditorTarget(entry: entry, isNew: false)
                                     } label: {
-                                        EntryRow(entry: entry)
+                                        EntryRow(entry: entry, sameMeal: joined.contains(entry.id))
                                     }
                                     .buttonStyle(.plain)
                                     .swipeActions(edge: .trailing) {
@@ -78,7 +79,7 @@ struct HistoryView: View {
     private func daySummary(_ day: Date) -> String {
         let end = Calendar.current.date(byAdding: .day, value: 1, to: day) ?? day
         let s = store.summary(from: day, to: min(end, Date()))
-        var parts = ["\(s.feedCount) beslenme", "\(s.wet) ıslak, \(s.dirty) kirli bez"]
+        var parts = ["\(s.mealCount) öğün", "\(s.wet) ıslak, \(s.dirty) kirli bez"]
         if s.sleepSeconds > 0 { parts.append("uyku \(Fmt.duration(s.sleepSeconds))") }
         return parts.joined(separator: " · ")
     }

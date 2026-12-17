@@ -11,23 +11,23 @@ enum Reminders {
     static let feedIntervalKey = "feedIntervalMinutes"
     static let defaultFeedInterval = 180
     static let feedFromEndKey = "feedFromEnd"
+    static let appointmentKey = "remindAppointments"
+
+    /// Randevu hatırlatmaları varsayılan olarak açık.
+    static var remindsAppointments: Bool {
+        UserDefaults.standard.object(forKey: appointmentKey) as? Bool ?? true
+    }
 
     /// Aralık bitişten mi sayılıyor (varsayılan: evet).
     static var countsFromEnd: Bool {
         UserDefaults.standard.object(forKey: feedFromEndKey) as? Bool ?? true
     }
 
-    /// Beslenmenin bittiği an; bitiş yoksa başlangıç + emzirme süresi.
-    static func finish(of e: Entry) -> Date {
-        if let end = e.end, end >= e.start { return end }
-        return e.start.addingTimeInterval(Double(e.leftSeconds + e.rightSeconds))
-    }
-
-    /// Sıradaki beslenmenin yaklaşık zamanı: son beslenmenin bitişi (ya da başlangıcı) + seçilen aralık.
-    static func nextFeed(after last: Entry?) -> Date? {
+    /// Sıradaki beslenmenin yaklaşık zamanı: son öğünün bitişi (ya da başlangıcı) + seçilen aralık.
+    static func nextFeed(after last: Meal?) -> Date? {
         guard let last else { return nil }
         let minutes = UserDefaults.standard.object(forKey: feedIntervalKey) as? Int ?? defaultFeedInterval
-        let base = countsFromEnd ? finish(of: last) : last.start
+        let base = countsFromEnd ? last.end : last.start
         return base.addingTimeInterval(Double(minutes) * 60)
     }
 
@@ -59,17 +59,29 @@ enum Reminders {
         }
 
         // Sıradaki beslenme: emzirme devam etmiyorsa ve son beslenme 12 saatten eskiyse kurulmaz.
-        if defaults.bool(forKey: feedKey), store.nursing == nil, let last = store.lastFeed,
+        if defaults.bool(forKey: feedKey), store.nursing == nil, let last = store.lastMeal,
            now.timeIntervalSince(last.start) < 12 * 3600, let due = nextFeed(after: last) {
             add("feed", "Beslenme zamanı yaklaşıyor",
-                "Son beslenme \(Fmt.time(last.start)) (\(last.kind.title)). Ayarlanan aralık: \(intervalText()), \(countsFromEnd ? "bitişten" : "başlangıçtan") sayılıyor.", at: due)
+                "Son öğün \(Fmt.time(last.start)) (\(last.title)). Ayarlanan aralık: \(intervalText()), \(countsFromEnd ? "bitişten" : "başlangıçtan") sayılıyor.", at: due)
+        }
+
+        // Randevular: bir gün önce ve iki saat önce.
+        if remindsAppointments {
+            for a in store.appointments where a.date > now {
+                let place = a.place.isEmpty ? "" : " · \(a.place)"
+                if let dayBefore = cal.date(byAdding: .day, value: -1, to: a.date) {
+                    add("a-\(a.id.uuidString)-1d", "Yarın: \(a.displayTitle)", "Saat \(Fmt.time(a.date))\(place)", at: dayBefore)
+                }
+                add("a-\(a.id.uuidString)-2h", "2 saat sonra: \(a.displayTitle)", "Saat \(Fmt.time(a.date))\(place)", at: a.date.addingTimeInterval(-2 * 3600))
+            }
         }
 
         if let birth = store.profile.birthDate {
             let name = store.profile.babyName.isEmpty ? "Bebeğiniz" : store.profile.babyName
 
             if defaults.bool(forKey: scheduleKey) {
-                for item in Schedule.items where !store.isDone(item.key) {
+                // Randevusu girilmiş kontroller randevu hatırlatmasıyla hatırlatılır.
+                for item in Schedule.items where !store.isDone(item.key) && store.appointment(for: item.key) == nil {
                     let due = item.due(birth: birth)
                     let dayBefore = cal.date(byAdding: .day, value: -1, to: due) ?? due
                     if let t = cal.date(bySettingHour: 10, minute: 0, second: 0, of: dayBefore), t > now {

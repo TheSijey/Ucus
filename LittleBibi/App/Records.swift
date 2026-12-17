@@ -140,6 +140,32 @@ struct VitaminMark: SyncRecord, Identifiable, Equatable {
     }
 }
 
+// MARK: Doktor randevuları
+
+/// Ailenin kendi girdiği randevu (ör. çocuk doktoru kontrolü).
+struct Appointment: SyncRecord, Identifiable, Equatable {
+    var id = UUID()
+    var title: String = ""
+    var date: Date = Date()
+    /// Doktor ya da yer.
+    var place: String = ""
+    var note: String = ""
+    /// Takvimdeki bir kontrolle aynıysa onun anahtarı (ör. "check-15d").
+    var scheduleKey: String? = nil
+    var author: String = ""
+    var modified: Date = Date()
+    var deleted: Bool = false
+
+    var recordName: String { "a-" + id.uuidString }
+
+    var displayTitle: String {
+        let t = title.trimmingCharacters(in: .whitespaces)
+        if !t.isEmpty { return t }
+        if let key = scheduleKey, let item = Schedule.items.first(where: { $0.key == key }) { return item.title }
+        return "Doktor randevusu"
+    }
+}
+
 /// Devam eden emzirmenin diğer telefona gösterilen hâli.
 struct SharedNursing: Codable, Equatable {
     var active: ActiveNursing?
@@ -211,6 +237,16 @@ extension Fmt {
     }
 
     static func date(_ d: Date) -> String { dateFormatter.string(from: d) }
+
+    private static let dateTimeFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "tr_TR")
+        f.dateFormat = "d MMMM EEEE, HH:mm"
+        return f
+    }()
+
+    /// "24 Aralık Perşembe, 10:30"
+    static func dateTime(_ d: Date) -> String { dateTimeFormatter.string(from: d) }
 
     /// Virgüllü ya da noktalı sayı metnini okur.
     static func parse(_ text: String) -> Double? {

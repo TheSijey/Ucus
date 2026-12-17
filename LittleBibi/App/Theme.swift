@@ -86,6 +86,8 @@ struct PrimaryButtonStyle: ButtonStyle {
 /// Bir kaydın satırı: simge, başlık, detay, saat ve giren kişi.
 struct EntryRow: View {
     let entry: Entry
+    /// Bir önceki beslenmeyle aynı öğüne sayılıyorsa.
+    var sameMeal: Bool = false
 
     var body: some View {
         HStack(spacing: 12) {
@@ -96,9 +98,19 @@ struct EntryRow: View {
                 .background(Theme.tile(entry.kind), in: Circle())
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(entry.kind.title)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Theme.ink)
+                HStack(spacing: 6) {
+                    Text(entry.kind.title)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.ink)
+                    if sameMeal {
+                        Text("aynı öğün")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(Theme.feedInk)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(Theme.feed, in: Capsule())
+                    }
+                }
                 if !entry.detail.isEmpty {
                     Text(entry.detail)
                         .font(.footnote)
