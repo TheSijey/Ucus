@@ -30,10 +30,8 @@ struct RootView: View {
                 .tabItem { Label("Geçmiş", systemImage: "calendar") }
             HealthView()
                 .tabItem { Label("Sağlık", systemImage: "cross.case.fill") }
-            GiftsView()
-                .tabItem { Label("Takı", systemImage: "gift.fill") }
             SettingsView()
-                .tabItem { Label("Ayarlar", systemImage: "person.crop.circle") }
+                .tabItem { Label("Diğer", systemImage: "ellipsis.circle") }
         }
         .fullScreenCover(isPresented: $showNursing) {
             NursingView()
@@ -80,7 +78,7 @@ struct OnboardingView: View {
                         Text("LittleBabbi'ye hoş geldiniz")
                             .font(.title2.bold())
                             .foregroundStyle(Theme.ink)
-                        Text("Küçük anlar, büyük anılar. Başlamak için birkaç bilgi yeterli; hepsini sonra Ayarlar'dan değiştirebilirsiniz.")
+                        Text("Küçük anlar, büyük anılar. Başlamak için birkaç bilgi yeterli; hepsini sonra Diğer sekmesinden değiştirebilirsiniz.")
                             .font(.subheadline)
                             .foregroundStyle(Theme.muted)
                     }

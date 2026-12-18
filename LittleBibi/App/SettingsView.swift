@@ -27,6 +27,20 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    NavigationLink {
+                        GiftsView()
+                    } label: {
+                        HStack {
+                            Label("Takı defteri", systemImage: "gift.fill")
+                            Spacer()
+                            if !store.gifts.isEmpty {
+                                Text("\(store.gifts.count)")
+                                    .foregroundStyle(Theme.muted)
+                            }
+                        }
+                    }
+                }
                 Section("Bebek") {
                     TextField("Bebeğin adı", text: $babyName)
                     Toggle("Bebek doğdu", isOn: $born)
@@ -132,7 +146,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
-            .navigationTitle("Ayarlar")
+            .navigationTitle("Diğer")
             .confirmationDialog("Paylaşım durdurulsun mu? Eşiniz yeni kayıtları göremez.", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Paylaşımı durdur", role: .destructive) {
                     Task { await cloud.stopSharing() }

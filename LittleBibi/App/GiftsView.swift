@@ -19,7 +19,7 @@ struct GiftsView: View {
         let dict = Dictionary(grouping: shown) { cal.startOfDay(for: $0.date) }
         let groups = dict.keys.sorted(by: >).map { DayGroup(id: $0, items: dict[$0] ?? []) }
 
-        NavigationStack {
+        // "Diğer" sekmesinden açılıyor; kendi NavigationStack'i yok.
             List {
                 Section {
                     HStack(spacing: 10) {
@@ -67,7 +67,6 @@ struct GiftsView: View {
             .sheet(item: $editing) { gift in
                 GiftEditor(gift: gift, isNew: isNew)
             }
-        }
     }
 
     private func stat(_ label: String, _ value: Int) -> some View {

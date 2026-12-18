@@ -96,7 +96,7 @@ private struct ScheduleList: View {
                 }
             } else {
                 Section {
-                    Text("Ayarlar'da \"Bebek doğdu\"yu açıp doğum tarihini girdiğinizde kontrol ve aşı takvimi burada oluşur.")
+                    Text("Diğer sekmesinde \"Bebek doğdu\"yu açıp doğum tarihini girdiğinizde kontrol ve aşı takvimi burada oluşur.")
                         .font(.footnote)
                         .foregroundStyle(Theme.muted)
                 } header: {
@@ -802,7 +802,7 @@ private struct GrowthList: View {
             if canBand {
                 Text("Mor alan, DSÖ büyüme standartlarına göre bebeklerin büyük çoğunluğunun bulunduğu aralık (−2 ile +2 standart sapma); kesik çizgi ortanca. Grafik bilgi amaçlıdır, değerlendirmeyi doktorunuz yapar.")
             } else {
-                Text("DSÖ referans aralığını görmek için Ayarlar'da doğum tarihini ve cinsiyeti girin. Değerlendirmeyi doktorunuz yapar.")
+                Text("DSÖ referans aralığını görmek için Diğer sekmesinde doğum tarihini ve cinsiyeti girin. Değerlendirmeyi doktorunuz yapar.")
             }
         }
     }

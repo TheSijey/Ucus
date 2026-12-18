@@ -95,7 +95,7 @@ struct AppointmentEditor: View {
                 } footer: {
                     Text(Reminders.remindsAppointments
                          ? "Bir gün önce ve iki saat önce hatırlatılır. Randevu eşinizin telefonunda da görünür."
-                         : "Randevu hatırlatmaları Ayarlar'da kapalı. Randevu eşinizin telefonunda da görünür.")
+                         : "Randevu hatırlatmaları Diğer sekmesinde kapalı. Randevu eşinizin telefonunda da görünür.")
                 }
                 if !isNew {
                     Section {
