@@ -11,6 +11,10 @@ struct NursingControlIntent: LiveActivityIntent {
     static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
     static var openAppWhenRun: Bool = false
 
+    /// iOS 26: uygulamayı öne getirmeden, arka planda çalış.
+    @available(iOS 26.0, *)
+    static var supportedModes: IntentModes { .background }
+
     /// "toggle": duraklat/devam, "switch": diğer meme, "finish": bitir.
     @Parameter(title: "İşlem")
     var action: String
