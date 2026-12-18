@@ -7,6 +7,9 @@ struct NursingControlIntent: LiveActivityIntent {
     static var title: LocalizedStringResource = "Emzirme sayacı"
     static var description = IntentDescription("Emzirme sayacını duraklatır, memeyi değiştirir ya da bitirir.")
     static var isDiscoverable: Bool = false
+    /// Kilit açılmadan çalışsın: emzirme verisi telefon kilitliyken de okunabilir durumda.
+    static var authenticationPolicy: IntentAuthenticationPolicy = .alwaysAllowed
+    static var openAppWhenRun: Bool = false
 
     /// "toggle": duraklat/devam, "switch": diğer meme, "finish": bitir.
     @Parameter(title: "İşlem")
