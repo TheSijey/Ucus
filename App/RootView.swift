@@ -61,8 +61,8 @@ struct ContentView: View {
                 if url.pathExtension.lowercased() == "pdf", let doc = PDFDocument(url: url), MELParser.looksLikeManual(doc) {
                     Task {
                         do {
-                            let n = try await MELStore.shared.importPDF(url)
-                            model.error = L("MEL yüklendi: \(n) madde. Sadece bu telefonda saklanır.", "MEL loaded: \(n) items. Stored only on this phone.")
+                            let b = try await MELStore.shared.importPDF(url)
+                            model.error = L("\(b.label) MEL yüklendi: \(b.itemCount) madde. Sadece bu telefonda saklanır.", "\(b.label) MEL loaded: \(b.itemCount) items. Stored only on this phone.")
                         } catch {
                             model.error = error.localizedDescription
                         }

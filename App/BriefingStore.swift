@@ -84,6 +84,7 @@ struct BriefingNotes: Codable, Hashable {
     var dgItems: [DGItem]? = nil
     var melItems: [MELDefect]? = nil
     var melReg: String? = nil       // OFP'deki tescil (yoksa uçuşun tescili kullanılır)
+    var melBook: String? = nil      // elle seçilen MEL kitabı (yoksa uçak tipine göre)
 
     var isEmpty: Bool { defects.isEmpty && crewNote.isEmpty && drawing == nil && (dgItems ?? []).isEmpty && (melItems ?? []).isEmpty }
 }

@@ -41,21 +41,34 @@ struct MELCard: View {
         let notes = briefing.notes(key)
         let items = notes.melItems ?? []
         let reg = notes.melReg ?? state.registration
+        let book = mel.book(forType: state.aircraftType, reg: reg, preferred: notes.melBook)
         Card {
             VStack(alignment: .leading, spacing: 12) {
                 HStack {
                     Text("MEL").font(.headline)
                     if !reg.isEmpty { Text(reg).font(.subheadline.monospaced()).foregroundStyle(Palette.secondary) }
                     Spacer()
-                    NavigationLink { MELManualView() } label: {
-                        Text(mel.manual == nil ? L("MEL yükle", "Load MEL") : L("MEL kitabı", "MEL book")).font(.caption.bold())
+                    if mel.books.count > 1, let book {
+                        Menu {
+                            ForEach(mel.books) { b in
+                                Button { briefing.update(key) { $0.melBook = b.id } } label: {
+                                    if b.id == book.id { Label(b.label, systemImage: "checkmark") } else { Text(b.label) }
+                                }
+                            }
+                        } label: {
+                            Label(book.label, systemImage: "book.closed").font(.caption.bold())
+                        }
+                    } else {
+                        NavigationLink { MELManualView() } label: {
+                            Text(book?.label ?? L("MEL yükle", "Load MEL")).font(.caption.bold())
+                        }
                     }
                 }
                 if let ofpReg = notes.melReg, !state.registration.isEmpty, ofpReg != state.registration {
                     Label(L("OFP'deki tescil (\(ofpReg)) uçuşun tescilinden (\(state.registration)) farklı.", "OFP registration (\(ofpReg)) differs from the flight's (\(state.registration))."), systemImage: "exclamationmark.triangle.fill")
                         .font(.caption).foregroundStyle(Palette.warn)
                 }
-                if mel.manual == nil {
+                if mel.books.isEmpty {
                     Text(L("Ayarlar'dan MEL PDF'ini bir kez yükle; OFP'deki MEL maddeleri tescile göre burada açılır.", "Load your MEL PDF once; the MEL items from the OFP open here for this registration."))
                         .font(.subheadline).foregroundStyle(Palette.secondary)
                 } else if items.isEmpty {
@@ -63,7 +76,7 @@ struct MELCard: View {
                         .font(.subheadline).foregroundStyle(Palette.secondary)
                 }
                 ForEach(items) { item in
-                    MELMatchView(item: item, match: mel.match(item.code, reg: reg))
+                    MELMatchView(item: item, match: mel.match(item.code, reg: reg, bookID: book?.id))
                         .contextMenu {
                             Button(role: .destructive) { remove(item) } label: { Label(L("Kaldır", "Remove"), systemImage: "trash") }
                         }
@@ -110,7 +123,7 @@ struct MELCard: View {
             Button(L("Ekle", "Add")) { addCode() }
             Button(L("Vazgeç", "Cancel"), role: .cancel) {}
         } message: {
-            Text(L("Madde numarasını harfiyle yaz (ör. 33-40-01B).", "Type the item number with its letter (e.g. 33-40-01B)."))
+            Text(L("Madde numarasını yaz (ör. 33-40-01B, 35-21-02-01, 22-01A).", "Type the item number (e.g. 33-40-01B, 35-21-02-01, 22-01A)."))
         }
     }
 
@@ -136,7 +149,7 @@ struct MELCard: View {
 
     private func addCode() {
         let c = code.uppercased().replacingOccurrences(of: " ", with: "")
-        guard c.range(of: #"^\d{2}-\d{2}-\d{2}[A-Z]?$"#, options: .regularExpression) != nil else {
+        guard c.range(of: #"^\d{2}(-\d{2}){1,3}[A-Z]?$"#, options: .regularExpression) != nil else {
             message = L("Numara 33-40-01B biçiminde olmalı.", "The number should look like 33-40-01B."); return
         }
         briefing.update(key) { n in
@@ -174,7 +187,7 @@ struct MELMatchView: View {
                 Spacer(minLength: 0)
             }
             if !match.found {
-                Text(MELStore.shared.manual == nil ? item.ofpText : L("MEL kitabında bulunamadı. OFP: ", "Not found in the MEL book. OFP: ") + item.ofpText)
+                Text(MELStore.shared.books.isEmpty ? item.ofpText : L("MEL kitabında bulunamadı. OFP: ", "Not found in the MEL book. OFP: ") + item.ofpText)
                     .font(.caption).foregroundStyle(Palette.secondary)
             }
             if match.found && !match.regVerified {
@@ -189,7 +202,7 @@ struct MELMatchView: View {
                         Text(sub.title).font(.subheadline)
                     }
                     HStack(spacing: 6) {
-                        tag("Repair interval \(sub.interval)")
+                        if !sub.interval.isEmpty { tag("Repair interval \(sub.interval)") }
                         if !sub.installed.isEmpty { tag("Inst \(sub.installed)") }
                         if !sub.required.isEmpty { tag("Req \(sub.required)") }
                         if sub.placard == "Yes" { tag("Placard") }
@@ -205,20 +218,21 @@ struct MELMatchView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         ForEach(match.procedures) { p in
                             VStack(alignment: .leading, spacing: 4) {
-                                Text("OpsProc \(p.number)  \(p.title)").font(.caption.bold()).foregroundStyle(Palette.stand)
+                                Text(p.ident == "B-ALT" ? "ALTERNATE PROCEDURES" : "OpsProc \(p.number)  \(p.title)").font(.caption.bold()).foregroundStyle(Palette.stand)
                                 Text(p.text).font(.callout).fixedSize(horizontal: false, vertical: true)
                             }
                         }
                     }
                     .padding(.top, 4)
                 } label: {
-                    Label("(o) Operational procedure", systemImage: "list.bullet.clipboard").font(.subheadline.bold())
+                    Label(match.procedures.allSatisfy { $0.ident == "B-ALT" } ? "Alternate procedures" : "(o) Operational procedure", systemImage: "list.bullet.clipboard").font(.subheadline.bold())
                 }
                 .tint(Palette.stand)
             }
             HStack {
-                if !match.revision.isEmpty {
-                    Text("Rev. \(match.revision)").font(.caption2).foregroundStyle(Palette.secondary)
+                if !match.revision.isEmpty || match.bookLabel != nil {
+                    Text([match.bookLabel, match.revision.isEmpty ? nil : "Rev. \(match.revision)"].compactMap { $0 }.joined(separator: " · "))
+                        .font(.caption2).foregroundStyle(Palette.secondary)
                 }
                 Spacer()
                 if match.found {
@@ -232,14 +246,14 @@ struct MELMatchView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             guard match.found else { return }
-            if MELStore.shared.hasPages, !pages.isEmpty { showPages = true } else { needsReload = true }
+            if MELStore.shared.hasPages(match.bookID), !pages.isEmpty { showPages = true } else { needsReload = true }
         }
-        .sheet(isPresented: $showPages) { MELPagesSheet(code: item.code, pages: pages) }
+        .sheet(isPresented: $showPages) { MELPagesSheet(code: item.code, url: MELStore.pdfURL(match.bookID ?? ""), pages: pages) }
         .alert(L("MEL'i yeniden yükle", "Reload the MEL"), isPresented: $needsReload) {
             Button(L("Tamam", "OK"), role: .cancel) {}
         } message: {
-            Text(L("Sayfaları açabilmek için MEL PDF'ini bir kez yeniden yükle (Ayarlar → MEL → Yeni revizyonu yükle). Önceki sürüm PDF'in kopyasını saklamıyordu.",
-                   "To open pages, load the MEL PDF once more (Settings → MEL → Load new revision). The previous version didn't keep a copy."))
+            Text(L("Sayfaları açabilmek için bu MEL PDF'ini bir kez yeniden yükle (Ayarlar → MEL). Önceki sürüm PDF'in kopyasını saklamıyordu.",
+                   "To open pages, load this MEL PDF once more (Settings → MEL). The previous version didn't keep a copy."))
         }
     }
 
@@ -248,7 +262,7 @@ struct MELMatchView: View {
         var out: [MELPage] = []
         if let p = match.itemPage { out.append(MELPage(label: "MEL item", page: p)) }
         for proc in match.procedures {
-            if let p = proc.page, !out.contains(where: { $0.page == p }) { out.append(MELPage(label: "OpsProc \(proc.number)", page: p)) }
+            if let p = proc.page, !out.contains(where: { $0.page == p }) { out.append(MELPage(label: proc.ident == "B-ALT" ? "Alternate proc." : "OpsProc \(proc.number)", page: p)) }
         }
         return out
     }
@@ -259,55 +273,99 @@ struct MELMatchView: View {
     }
 }
 
-// MARK: - MEL kitabı (Ayarlar)
+// MARK: - MEL kitapları (Ayarlar)
 
 struct MELManualView: View {
     @ObservedObject var mel = MELStore.shared
     @State private var importing = false
-    @State private var confirmDelete = false
     @State private var error: String?
-    @State private var query = ""
+    @State private var info: String?
 
     var body: some View {
         List {
             Section {
-                if let m = mel.manual {
-                    LabeledContent(L("Dosya", "File"), value: m.fileName)
-                    LabeledContent(L("Madde", "Items"), value: "\(m.itemCount)")
-                    LabeledContent(L("Prosedür", "Procedures"), value: "\(m.opsCount)")
-                    if let r = mel.latestRevision { LabeledContent(L("En yeni revizyon", "Latest revision"), value: r) }
-                    LabeledContent(L("Yüklendi", "Loaded"), value: m.importedAt.formatted(.dateTime.day().month().year()))
+                ForEach(mel.books) { b in
+                    NavigationLink { MELBookView(bookID: b.id) } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(b.label).font(.headline)
+                            Text("\(b.itemCount) " + L("madde", "items") + (mel.latestRevision(b).map { " · Rev. \($0)" } ?? "") + " · " + b.fileName)
+                                .font(.caption).foregroundStyle(Palette.secondary).lineLimit(1)
+                        }
+                    }
                 }
                 Button {
                     importing = true
                 } label: {
-                    if mel.importing { HStack { ProgressView(); Text(L("Okunuyor… (büyük dosyada biraz sürebilir)", "Reading… (may take a while)")) } }
-                    else { Label(mel.manual == nil ? L("MEL PDF'ini yükle", "Load MEL PDF") : L("Yeni revizyonu yükle", "Load new revision"), systemImage: "square.and.arrow.down") }
+                    if mel.importing {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text(L("Okunuyor… büyük dosyada birkaç dakika sürebilir", "Reading… may take a few minutes for a large file"))
+                            ProgressView(value: mel.progress)
+                        }
+                    } else {
+                        Label(L("MEL PDF'i ekle", "Add MEL PDF"), systemImage: "square.and.arrow.down")
+                    }
                 }
                 .disabled(mel.importing)
-                if mel.manual != nil {
-                    Button(role: .destructive) { confirmDelete = true } label: { Label(L("MEL'i sil", "Delete MEL"), systemImage: "trash") }
-                }
+            } header: {
+                Text(L("Kitaplar", "Books"))
             } footer: {
-                Text(L("MEL sadece bu telefonda saklanır; kimseyle paylaşılmaz, sunucuya gönderilmez. Metin çevrilmez, orijinal İngilizce haliyle gösterilir. Referans amaçlıdır; geçerli olan EFB'deki / uçaktaki MEL'dir.",
-                       "The MEL is stored only on this phone; it isn't shared or sent to a server. Text is shown as in the original. For reference only; the MEL on the EFB / aircraft governs."))
+                Text(L("Her filo için bir kitap: Airbus ve Boeing (737 MAX, 737-800/-900ER) düzenleri okunur. Aynı uçağın yeni revizyonu eskisinin yerine geçer. Uçuşta uçak tipine göre doğru kitap seçilir; brifing kartından değiştirebilirsin. MEL'ler sadece bu telefonda saklanır; metin çevrilmez. Referans amaçlıdır; geçerli olan EFB'deki / uçaktaki MEL'dir.",
+                       "One book per fleet: Airbus and Boeing (737 MAX, 737-800/-900ER) layouts are read. A new revision of the same aircraft replaces the old one. The right book is chosen by aircraft type; you can change it on the briefing card. MELs are stored only on this phone; text isn't translated. For reference only; the MEL on the EFB / aircraft governs."))
             }
+            if let info { Section { Text(info) } }
             if let error { Section { Text(error).foregroundStyle(Palette.warn) } }
-            if mel.manual != nil {
+        }
+        .navigationTitle("MEL")
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
+            guard case .success(let url) = result else { return }
+            Task { await load(url) }
+        }
+    }
+
+    private func load(_ url: URL) async {
+        error = nil; info = nil
+        do {
+            let b = try await mel.importPDF(url)
+            info = L("\(b.label) yüklendi: \(b.itemCount) madde.", "\(b.label) loaded: \(b.itemCount) items.")
+        } catch { self.error = error.localizedDescription }
+    }
+}
+
+/// Tek kitap: bilgiler, arama (okunan maddeleri kontrol etmek için), silme.
+struct MELBookView: View {
+    let bookID: String
+    @ObservedObject var mel = MELStore.shared
+    @Environment(\.dismiss) private var dismiss
+    @State private var query = ""
+    @State private var confirmDelete = false
+
+    var body: some View {
+        List {
+            if let b = mel.book(bookID) {
+                Section {
+                    LabeledContent(L("Uçak", "Aircraft"), value: b.label)
+                    LabeledContent(L("Dosya", "File"), value: b.fileName)
+                    LabeledContent(L("Madde", "Items"), value: "\(b.itemCount)")
+                    LabeledContent(L("Prosedür", "Procedures"), value: "\(b.opsCount)")
+                    if let r = mel.latestRevision(b) { LabeledContent(L("En yeni revizyon", "Latest revision"), value: r) }
+                    LabeledContent(L("Yüklendi", "Loaded"), value: b.importedAt.formatted(.dateTime.day().month().year()))
+                    Button(role: .destructive) { confirmDelete = true } label: { Label(L("Bu MEL'i sil", "Delete this MEL"), systemImage: "trash") }
+                }
                 Section(L("Kontrol et", "Check")) {
-                    ForEach(mel.search(query)) { e in
+                    ForEach(mel.search(query, bookID: bookID)) { e in
+                        let code = e.subItems.count == 1 ? e.subItems[0].code : e.number
                         NavigationLink {
                             ScrollView {
-                                MELMatchView(item: MELDefect(code: e.number), match: mel.match(e.number, reg: e.applicable.first)).padding()
+                                MELMatchView(item: MELDefect(code: code), match: mel.match(code, reg: e.applicable.first, bookID: bookID)).padding()
                                 if !e.appliesToAll {
                                     Text("Applicable to: " + e.applicable.joined(separator: ", ")).font(.caption).foregroundStyle(Palette.secondary).padding(.horizontal)
                                 }
                             }
                             .background(Palette.bg)
-                            .navigationTitle(e.number)
+                            .navigationTitle(code)
                         } label: {
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("\(e.number)  \(e.title)").font(.subheadline)
+                                Text("\(code)  \(e.subItems.count == 1 && !e.subItems[0].title.isEmpty ? e.subItems[0].title : e.title)").font(.subheadline)
                                 Text(e.appliesToAll ? "ALL" : e.applicable.joined(separator: ", ")).font(.caption2).foregroundStyle(Palette.secondary).lineLimit(1)
                             }
                         }
@@ -316,24 +374,13 @@ struct MELManualView: View {
             }
         }
         .searchable(text: $query, prompt: L("Numara ya da başlık", "Number or title"))
-        .navigationTitle("MEL")
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.pdf]) { result in
-            guard case .success(let url) = result else { return }
-            Task { await load(url) }
-        }
+        .navigationTitle(mel.book(bookID)?.label ?? "MEL")
         .alert(L("MEL silinsin mi?", "Delete the MEL?"), isPresented: $confirmDelete) {
-            Button(L("Sil", "Delete"), role: .destructive) { mel.delete() }
+            Button(L("Sil", "Delete"), role: .destructive) { mel.delete(bookID); dismiss() }
             Button(L("Vazgeç", "Cancel"), role: .cancel) {}
         }
     }
-
-    private func load(_ url: URL) async {
-        error = nil
-        do { _ = try await mel.importPDF(url) }
-        catch { self.error = error.localizedDescription }
-    }
 }
-
 
 // MARK: - PDF sayfaları
 
@@ -342,6 +389,7 @@ struct MELPage: Hashable { var label: String; var page: Int }
 struct MELPagesSheet: View {
     @Environment(\.dismiss) private var dismiss
     let code: String
+    let url: URL
     let pages: [MELPage]
     @State private var selected = 0
 
@@ -355,7 +403,7 @@ struct MELPagesSheet: View {
                     .pickerStyle(.segmented)
                     .padding(12)
                 }
-                PDFPageView(url: MELStore.pdfURL, page: pages.isEmpty ? 0 : pages[selected].page)
+                PDFPageView(url: url, page: pages.isEmpty ? 0 : pages[selected].page)
             }
             .navigationTitle(code)
             .navigationBarTitleDisplayMode(.inline)

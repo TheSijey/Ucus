@@ -37,14 +37,21 @@ struct MELSubItem: Codable, Hashable {
     var refs: [String] = []     // "(o) Refer to OpsProc 33-40-04A …"
     var page: Int? = nil
 
-    var hasOps: Bool { text.contains("(o)") || refs.contains { $0.hasPrefix("(o)") } }
-    var hasMaint: Bool { text.contains("(m)") || refs.contains { $0.hasPrefix("(m)") } }
+    var hasOps: Bool { text.lowercased().contains("(o)") || refs.contains { $0.lowercased().hasPrefix("(o)") } }
+    var hasMaint: Bool { text.lowercased().contains("(m)") || refs.contains { $0.lowercased().hasPrefix("(m)") } }
 }
 
-struct MELManual: Codable {
+/// Bir MEL kitabı (filo başına bir tane: A320, B737 MAX, B737-800/-900ER …).
+struct MELManual: Codable, Identifiable {
+    enum Format: String, Codable { case airbus, boeing }
+    var id: String = UUID().uuidString
     var fileName: String
     var importedAt: Date
     var entries: [MELEntry]
+    var aircraft: String? = nil     // "B737 MAX", "B737-800/-900ER", "A320"
+    var format: Format? = nil       // eski kayıtlar: Airbus
+
+    var label: String { aircraft ?? (format == .boeing ? "Boeing" : "Airbus") }
 
     var itemCount: Int { entries.filter { $0.kind == .item }.count }
     var opsCount: Int { entries.filter { $0.kind == .ops }.count }
@@ -197,6 +204,14 @@ enum MELParser {
         return out.filter { !$0.number.isEmpty }
     }
 
+    /// Airbus MEL'in uçak tipi (ilk sayfalardaki A3xx).
+    static func airbusAircraft(_ text: String) -> String? {
+        let head = String(text.prefix(60_000))
+        guard let r = head.range(of: #"\bA3[0-9]{2}\b"#, options: .regularExpression) else { return nil }
+        let t = String(head[r])
+        return ["A319", "A320", "A321"].contains(t) ? "A320" : t
+    }
+
     static func regs(_ s: String) -> [String] {
         let ns = s as NSString
         return regRe.matches(in: s, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)).uppercased() }
@@ -209,24 +224,31 @@ enum MELParser {
         return (1..<m.numberOfRanges).map { m.range(at: $0).location == NSNotFound ? "" : ns.substring(with: m.range(at: $0)).trimmingCharacters(in: .whitespaces) }
     }
 
-    /// PDF bir MEL kitabı mı? İlk sayfalarda "Ident.: MI-" geçiyorsa evet.
-    static func looksLikeManual(_ doc: PDFDocument) -> Bool {
-        let n = min(doc.pageCount, 30)
-        var hits = 0
-        for i in 0..<n {
-            if let s = doc.page(at: i)?.string {
-                hits += s.components(separatedBy: "Ident").count - 1
-                if hits >= 3 && s.contains("MI-") { return true }
-            }
+    /// PDF bir MEL kitabı mı, hangi düzende? Airbus: "Ident.: MI-" satırları. Boeing: "REMARKS OR EXCEPTIONS" sütunlu tablolar.
+    static func detectFormat(_ doc: PDFDocument) -> MELManual.Format? {
+        let n = doc.pageCount
+        guard n > 0 else { return nil }
+        // Baştan 30 sayfa + kitabın içinden örnekler (madde sayfaları genelde ortalarda)
+        var pages = Array(0..<min(n, 30))
+        if n > 30 { pages += stride(from: 30, to: n, by: max(1, n / 30)).map { $0 } }
+        var airbus = 0, boeing = 0
+        for i in pages {
+            guard let s = doc.page(at: i)?.string else { continue }
+            if s.contains("Ident") && s.contains("MI-") { airbus += 1 }
+            if s.uppercased().contains("REMARKS OR EXCEPTIONS") { boeing += 1 }
+            if airbus >= 3 { return .airbus }
+            if boeing >= 3 { return .boeing }
         }
-        return false
+        return nil
     }
+
+    static func looksLikeManual(_ doc: PDFDocument) -> Bool { detectFormat(doc) != nil }
 }
 
 // MARK: - OFP MEL sayfası
 
 enum OFPMelParser {
-    private static let lineRe = try! NSRegularExpression(pattern: #"(?m)^\s*(\d{2}-\d{2}-\d{2}[A-Z]?)\b[ \t]*([^\n]*)$"#)
+    private static let lineRe = try! NSRegularExpression(pattern: #"(?m)^\s*(\d{2}(?:-\d{2}){1,3}[A-Z]?)\b[ \t]*([^\n]*)$"#)
     private static let tcRe = try! NSRegularExpression(pattern: #"\b(TC-[A-Z]{3})\b"#)
 
     /// OFP metninden MEL maddelerini ve tescili çıkarır. "$B" ayraçları varsa sadece onların içine bakar.
@@ -261,13 +283,15 @@ enum OFPMelParser {
 
     /// Metin tanımada madde numarasındaki O/I/l karışmalarını düzeltir (33-40-O1B → 33-40-01B), "SB" → "$B".
     static func normalizeCodes(_ text: String) -> String {
-        let re = try! NSRegularExpression(pattern: #"\b([0-9OIl]{2})\s?-\s?([0-9OIl]{2})\s?-\s?([0-9OIl]{2})([A-Z]?)\b"#)
+        // 2–4 gruplu numaralar: 22-01A, 33-40-01B, 35-21-02-01
+        let re = try! NSRegularExpression(pattern: #"\b([0-9OIl]{2}(?:\s?-\s?[0-9OIl]{2}){1,3})([A-Z]?)\b"#)
         let ns = text as NSString
         var out = text
         for m in re.matches(in: text, range: NSRange(location: 0, length: ns.length)).reversed() {
-            let parts = (1...3).map { ns.substring(with: m.range(at: $0)).replacingOccurrences(of: "O", with: "0").replacingOccurrences(of: "I", with: "1").replacingOccurrences(of: "l", with: "1") }
-            let letter = m.range(at: 4).location == NSNotFound ? "" : ns.substring(with: m.range(at: 4))
-            out = (out as NSString).replacingCharacters(in: m.range, with: parts.joined(separator: "-") + letter)
+            let digits = ns.substring(with: m.range(at: 1)).replacingOccurrences(of: " ", with: "")
+                .replacingOccurrences(of: "O", with: "0").replacingOccurrences(of: "I", with: "1").replacingOccurrences(of: "l", with: "1")
+            let letter = m.range(at: 2).location == NSNotFound ? "" : ns.substring(with: m.range(at: 2))
+            out = (out as NSString).replacingCharacters(in: m.range, with: digits + letter)
         }
         return out.replacingOccurrences(of: #"(?m)^\s*[S5]B\s*$"#, with: "$B", options: .regularExpression)
     }
@@ -301,130 +325,3 @@ enum OFPMelParser {
     }
 }
 
-// MARK: - Eşleştirme
-
-struct MELMatch {
-    var code: String
-    var title: String               // madde başlığı ("NAV 1 Light")
-    var subs: [MELSubItem]          // harf verildiyse tek alt madde
-    var procedures: [MELEntry]      // MO blokları
-    var revision: String
-    var regVerified: Bool           // tescil "Applicable to" listesinde bulundu ya da ALL
-    var itemPage: Int?              // PDF'teki madde sayfası
-    var found: Bool { !subs.isEmpty || !procedures.isEmpty }
-}
-
-// MARK: - Depo (sadece bu cihazda)
-
-@MainActor
-final class MELStore: ObservableObject {
-    static let shared = MELStore()
-
-    @Published private(set) var manual: MELManual?
-    @Published private(set) var importing = false
-    private var index: [String: [MELEntry]] = [:]
-
-    nonisolated private static var fileURL: URL {
-        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("MEL", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        return dir.appendingPathComponent("mel.json")
-    }
-
-    /// MEL PDF'inin bu cihazdaki kopyası (sayfaları açmak için).
-    nonisolated static var pdfURL: URL { fileURL.deletingLastPathComponent().appendingPathComponent("mel.pdf") }
-    var hasPages: Bool { FileManager.default.fileExists(atPath: Self.pdfURL.path) && manual?.entries.contains { $0.page != nil } == true }
-
-    private init() {
-        if let data = try? Data(contentsOf: Self.fileURL), let m = try? JSONDecoder().decode(MELManual.self, from: data) {
-            setManual(m)
-        }
-    }
-
-    private func setManual(_ m: MELManual?) {
-        manual = m
-        index = Dictionary(grouping: m?.entries ?? [], by: \.number)
-    }
-
-    /// En yeni revizyon tarihi (Ident satırlarından).
-    var latestRevision: String? {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "dd MMM yy"
-        return manual?.entries.compactMap { e in f.date(from: e.revision).map { ($0, e.revision) } }.max { $0.0 < $1.0 }?.1
-    }
-
-    /// PDF'i arka planda okur; maddeler ve PDF'in kopyası sadece bu cihazda tutulur.
-    func importPDF(_ url: URL) async throws -> Int {
-        importing = true
-        defer { importing = false }
-        let name = url.lastPathComponent
-        let entries: [MELEntry] = try await Task.detached(priority: .userInitiated) {
-            let access = url.startAccessingSecurityScopedResource()
-            defer { if access { url.stopAccessingSecurityScopedResource() } }
-            guard let doc = PDFDocument(url: url) else { throw MELError.unreadable }
-            var text = ""
-            for i in 0..<doc.pageCount { text += MELParser.pageMarker + "\(i)\n" + (doc.page(at: i)?.string ?? "") + "\n" }
-            let e = MELParser.parse(text)
-            guard e.contains(where: { $0.kind == .item }) else { throw MELError.noItems }
-            // Sayfaları açabilmek için PDF'in kopyası (sadece bu cihazda)
-            let dest = MELStore.pdfURL
-            try? FileManager.default.removeItem(at: dest)
-            try? FileManager.default.copyItem(at: url, to: dest)
-            try? (dest as NSURL).setResourceValue(URLFileProtection.complete, forKey: .fileProtectionKey)
-            return e
-        }.value
-        let m = MELManual(fileName: name, importedAt: Date(), entries: entries)
-        let data = try JSONEncoder().encode(m)
-        try data.write(to: Self.fileURL, options: [.atomic, .completeFileProtection])
-        setManual(m)
-        return m.itemCount
-    }
-
-    func delete() {
-        try? FileManager.default.removeItem(at: Self.fileURL)
-        try? FileManager.default.removeItem(at: Self.pdfURL)
-        setManual(nil)
-    }
-
-    func match(_ code: String, reg: String?) -> MELMatch {
-        let code = code.uppercased().trimmingCharacters(in: .whitespaces)
-        let base = String(code.prefix(8))
-        let letter = code.count > 8 ? code : nil
-
-        let items = index[base, default: []].filter { $0.kind == .item }
-        let forReg = items.filter { $0.applies(to: reg) }
-        let pick = forReg.isEmpty ? items : forReg
-        var subs = pick.flatMap(\.subItems)
-        if let letter { subs = subs.filter { $0.code == letter } }
-
-        let procKeys = letter.map { [$0] } ?? index.keys.filter { $0.hasPrefix(base) && $0.count > 8 }
-        let procs = procKeys.flatMap { index[$0, default: []] }.filter { $0.kind == .ops }
-        let procsForReg = procs.filter { $0.applies(to: reg) }
-
-        return MELMatch(code: code,
-                        title: pick.first?.title ?? "",
-                        subs: subs,
-                        procedures: procsForReg.isEmpty ? procs : procsForReg,
-                        revision: pick.first?.revision ?? "",
-                        regVerified: items.isEmpty || !forReg.isEmpty,
-                        itemPage: subs.first?.page ?? pick.first?.page)
-    }
-
-    func search(_ q: String) -> [MELEntry] {
-        guard let m = manual else { return [] }
-        let q = q.trimmingCharacters(in: .whitespaces).lowercased()
-        let items = m.entries.filter { $0.kind == .item }
-        guard !q.isEmpty else { return Array(items.prefix(50)) }
-        return items.filter { $0.number.contains(q) || $0.title.lowercased().contains(q) || $0.subItems.contains { $0.code.lowercased().contains(q) } }.prefix(50).map { $0 }
-    }
-}
-
-enum MELError: LocalizedError {
-    case unreadable, noItems
-    var errorDescription: String? {
-        switch self {
-        case .unreadable: return L("PDF açılamadı.", "Couldn't open the PDF.")
-        case .noItems: return L("Bu PDF'te MEL maddesi bulunamadı (\"Ident.: MI-\" satırları yok).", "No MEL items found in this PDF (no \"Ident.: MI-\" lines).")
-        }
-    }
-}

@@ -331,7 +331,7 @@ struct SettingsView: View {
                 }
                 Section {
                     NavigationLink { MELManualView() } label: {
-                        LabeledContent("MEL", value: MELStore.shared.manual.map { L("\($0.itemCount) madde", "\($0.itemCount) items") } ?? L("Yüklenmedi", "Not loaded"))
+                        LabeledContent("MEL", value: MELStore.shared.books.isEmpty ? L("Yüklenmedi", "Not loaded") : MELStore.shared.books.map(\.label).joined(separator: ", "))
                     }
                     NavigationLink { DrillTableView() } label: { Text(L("DG drill tablosu", "DG drill table")) }
                 } header: {
