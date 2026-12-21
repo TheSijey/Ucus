@@ -2,6 +2,7 @@ import CloudKit
 import Foundation
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// Aile eşitlemesi. Kayıtlar, paylaşımı başlatan kişinin iCloud'undaki "Family" bölgesinde durur;
 /// davet linkiyle katılan kişi aynı bölgeyi okur ve yazar.
@@ -400,11 +401,34 @@ final class CloudSync: ObservableObject {
 
 // MARK: Davet linkine dokunulduğunda
 
-final class AppDelegate: NSObject, UIApplicationDelegate {
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         _ = Store.shared
+        UNUserNotificationCenter.current().delegate = self
+        Reminders.registerCategories()
         application.registerForRemoteNotifications()
         return true
+    }
+
+    /// Uygulama açıkken de hatırlatma görünsün.
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+        [.banner, .sound, .list]
+    }
+
+    /// İlaç bildirimindeki "Aldım".
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        let info = response.notification.request.content.userInfo
+        guard response.actionIdentifier == "taken",
+              let medText = info["med"] as? String, let med = UUID(uuidString: medText),
+              let dayText = info["day"] as? String, let minute = info["minute"] as? Int else { return }
+        await MainActor.run {
+            let parts = dayText.split(separator: "-").compactMap { Int($0) }
+            var comps = DateComponents()
+            if parts.count == 3 { comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2] }
+            let day = Calendar.current.date(from: comps) ?? Date()
+            Store.shared.setDose(taken: true, med: med, on: day, minute: minute)
+        }
+        await CloudSync.shared.sync()
     }
 
     /// iCloud'dan gelen sessiz bildirim: diğer telefonda bir şey değişti.

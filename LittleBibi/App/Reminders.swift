@@ -12,6 +12,19 @@ enum Reminders {
     static let defaultFeedInterval = 180
     static let feedFromEndKey = "feedFromEnd"
     static let appointmentKey = "remindAppointments"
+    /// Annenin ilaç hatırlatmaları yalnızca açıldığı telefonda (varsayılan kapalı).
+    static let medKey = "remindMeds"
+    /// İşaretlenmeyen doz için tekrar hatırlatma, dakika (0: kapalı).
+    static let medRepeatKey = "medRepeatMinutes"
+    static let defaultMedRepeat = 30
+    static let medCategory = "lb-med"
+
+    /// Bildirimdeki "Aldım" butonu.
+    static func registerCategories() {
+        let taken = UNNotificationAction(identifier: "taken", title: "Aldım", options: [])
+        let category = UNNotificationCategory(identifier: medCategory, actions: [taken], intentIdentifiers: [], options: [])
+        UNUserNotificationCenter.current().setNotificationCategories([category])
+    }
 
     /// Randevu hatırlatmaları varsayılan olarak açık.
     static var remindsAppointments: Bool {
@@ -47,12 +60,15 @@ enum Reminders {
         let now = Date()
         var requests: [UNNotificationRequest] = []
 
-        func add(_ id: String, _ title: String, _ body: String, at date: Date) {
+        func add(_ id: String, _ title: String, _ body: String, at date: Date,
+                 category: String? = nil, info: [String: Any] = [:]) {
             guard date > now else { return }
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
             content.sound = .default
+            if let category { content.categoryIdentifier = category }
+            content.userInfo = info
             let comps = cal.dateComponents([.year, .month, .day, .hour, .minute], from: date)
             requests.append(UNNotificationRequest(identifier: "lb-" + id, content: content,
                                                   trigger: UNCalendarNotificationTrigger(dateMatching: comps, repeats: false)))
@@ -63,6 +79,26 @@ enum Reminders {
            now.timeIntervalSince(last.start) < 12 * 3600, let due = nextFeed(after: last) {
             add("feed", "Beslenme zamanı yaklaşıyor",
                 "Son öğün \(Fmt.time(last.start)) (\(last.title)). Ayarlanan aralık: \(intervalText()), \(countsFromEnd ? "bitişten" : "başlangıçtan") sayılıyor.", at: due)
+        }
+
+        // Annenin ilaçları: önümüzdeki 3 gün, yalnızca bu telefonda açıksa.
+        if defaults.bool(forKey: medKey) {
+            let repeatMinutes = defaults.object(forKey: medRepeatKey) as? Int ?? defaultMedRepeat
+            for offset in 0..<3 {
+                guard let day = cal.date(byAdding: .day, value: offset, to: cal.startOfDay(for: now)) else { continue }
+                for item in store.doses(on: day) where item.taken == nil {
+                    let at = Medication.date(item.minute, on: day)
+                    let id = "i-" + MedDose.key(item.med.id, VitaminMark.dayKey(day), item.minute)
+                    let info: [String: Any] = ["med": item.med.id.uuidString, "day": VitaminMark.dayKey(day), "minute": item.minute]
+                    let note = item.med.note.isEmpty ? "" : " · \(item.med.note)"
+                    add(id, "İlaç zamanı: \(item.med.name)", "\(Medication.timeText(item.minute))\(item.med.dose.isEmpty ? "" : " · \(item.med.dose)")\(note)",
+                        at: at, category: medCategory, info: info)
+                    if repeatMinutes > 0 {
+                        add(id + "-r", "Hatırlatma: \(item.med.name)", "\(Medication.timeText(item.minute)) dozu henüz işaretlenmedi.",
+                            at: at.addingTimeInterval(Double(repeatMinutes) * 60), category: medCategory, info: info)
+                    }
+                }
+            }
         }
 
         // Randevular: bir gün önce ve iki saat önce.
@@ -106,7 +142,12 @@ enum Reminders {
         }
 
         let center = UNUserNotificationCenter.current()
-        let pending = requests
+        // iOS en fazla 64 bekleyen bildirim tutar; en yakınları kalsın.
+        let pending = Array(requests.sorted { a, b in
+            let da = (a.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() ?? .distantFuture
+            let db = (b.trigger as? UNCalendarNotificationTrigger)?.nextTriggerDate() ?? .distantFuture
+            return da < db
+        }.prefix(60))
         center.getPendingNotificationRequests { existing in
             let ours = existing.map(\.identifier).filter { $0.hasPrefix("lb-") }
             center.removePendingNotificationRequests(withIdentifiers: ours)

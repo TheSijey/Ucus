@@ -23,6 +23,8 @@ struct SettingsView: View {
     @AppStorage(Reminders.feedFromEndKey) private var feedFromEnd = true
     @AppStorage(Meals.gapKey) private var mealGap = Meals.defaultGap
     @AppStorage(Reminders.appointmentKey) private var remindAppointments = true
+    @AppStorage(Reminders.medKey) private var remindMeds = false
+    @AppStorage(Reminders.medRepeatKey) private var medRepeat = Reminders.defaultMedRepeat
 
     var body: some View {
         NavigationStack {
@@ -78,6 +80,15 @@ struct SettingsView: View {
                     }
                     Toggle("Beslenme hatırlatması", isOn: $remindFeed)
                     Toggle("Randevu hatırlatmaları", isOn: $remindAppointments)
+                    Toggle("Annenin ilaç hatırlatmaları", isOn: $remindMeds)
+                    if remindMeds {
+                        Picker("İşaretlenmezse tekrar", selection: $medRepeat) {
+                            Text("Tekrar yok").tag(0)
+                            ForEach([10, 15, 30, 60], id: \.self) { m in
+                                Text("\(m) dk sonra").tag(m)
+                            }
+                        }
+                    }
                     Toggle("Kontrol ve aşı hatırlatmaları", isOn: $remindSchedule)
                     Toggle("D vitamini hatırlatması", isOn: $remindVitamin)
                     if remindVitamin {
@@ -91,7 +102,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Hatırlatmalar")
                 } footer: {
-                    Text("Sıradaki beslenme, son beslenmenin bittiği (ya da başladığı) saate bu aralık eklenerek yaklaşık olarak hesaplanır. Doktorlar aralığı genellikle başlangıçtan başlangıca sayar. Bir beslenme öncekinin bitişinden seçilen süre içinde başladıysa (ör. ikinci meme ya da ardından biberon) aynı öğün sayılır. Randevular bir gün önce ve iki saat önce hatırlatılır. Bebek acıktığını daha erken belli edebilir. Aralığı doktorunuzun ya da ebenizin önerisine göre seçin. Kontrol ve aşılar bir gün önce hatırlatılır. D vitamini, o gün \"verildi\" işaretlenmediyse seçtiğiniz saatte hatırlatılır. Kontrol, aşı ve D vitamini hatırlatmaları doğum tarihi girildikten sonra başlar. Hatırlatmalar her telefonda ayrı açılır.")
+                    Text("Sıradaki beslenme, son beslenmenin bittiği (ya da başladığı) saate bu aralık eklenerek yaklaşık olarak hesaplanır. Doktorlar aralığı genellikle başlangıçtan başlangıca sayar. Bir beslenme öncekinin bitişinden seçilen süre içinde başladıysa (ör. ikinci meme ya da ardından biberon) aynı öğün sayılır. Randevular bir gün önce ve iki saat önce hatırlatılır. Annenin ilaç hatırlatmalarını yalnızca annenin telefonunda açın. Bebek acıktığını daha erken belli edebilir. Aralığı doktorunuzun ya da ebenizin önerisine göre seçin. Kontrol ve aşılar bir gün önce hatırlatılır. D vitamini, o gün \"verildi\" işaretlenmediyse seçtiğiniz saatte hatırlatılır. Kontrol, aşı ve D vitamini hatırlatmaları doğum tarihi girildikten sonra başlar. Hatırlatmalar her telefonda ayrı açılır.")
                 }
                 .onChange(of: remindSchedule) { _, on in remindersChanged(on) }
                 .onChange(of: remindVitamin) { _, on in remindersChanged(on) }
@@ -100,6 +111,8 @@ struct SettingsView: View {
                 .onChange(of: feedFromEnd) { _, _ in Reminders.refresh(store) }
                 .onChange(of: mealGap) { _, _ in Reminders.refresh(store) }
                 .onChange(of: remindAppointments) { _, on in remindersChanged(on) }
+                .onChange(of: remindMeds) { _, on in remindersChanged(on) }
+                .onChange(of: medRepeat) { _, _ in Reminders.refresh(store) }
                 .onChange(of: vitaminMinutes) { _, _ in Reminders.refresh(store) }
                 Section {
                     if let exportURL {

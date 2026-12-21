@@ -19,6 +19,8 @@ final class Store: ObservableObject {
         var vitamins: [VitaminMark]?
         var photos: [Photo]?
         var appointments: [Appointment]?
+        var medications: [Medication]?
+        var doses: [MedDose]?
     }
 
     /// Silinmemiş kayıtlar, en yeni en üstte.
@@ -34,6 +36,8 @@ final class Store: ObservableObject {
     @Published private(set) var vitaminsRaw: [VitaminMark] = []
     @Published private(set) var photosRaw: [Photo] = []
     @Published private(set) var appointmentsRaw: [Appointment] = []
+    @Published private(set) var medicationsRaw: [Medication] = []
+    @Published private(set) var dosesRaw: [MedDose] = []
     /// Ailedeki başka bir telefonda devam eden emzirme.
     @Published private(set) var remoteNursing: SharedNursing?
 
@@ -65,6 +69,8 @@ final class Store: ObservableObject {
             vitaminsRaw = db.vitamins ?? []
             photosRaw = db.photos ?? []
             appointmentsRaw = db.appointments ?? []
+            medicationsRaw = db.medications ?? []
+            dosesRaw = db.doses ?? []
         }
         refresh()
         NursingActivity.sync(self)
@@ -78,7 +84,7 @@ final class Store: ObservableObject {
     private func save() {
         let db = Database(profile: profile, entries: all, nursing: nursing, gifts: giftsRaw, questions: questionsRaw,
                           measurements: measurementsRaw, marks: marksRaw, vitamins: vitaminsRaw, photos: photosRaw,
-                          appointments: appointmentsRaw)
+                          appointments: appointmentsRaw, medications: medicationsRaw, doses: dosesRaw)
         guard let data = try? JSONEncoder().encode(db) else { return }
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
@@ -285,6 +291,45 @@ final class Store: ObservableObject {
 
     // MARK: Randevular
 
+    // MARK: Annenin ilaçları
+
+    var medications: [Medication] { medicationsRaw.filter { !$0.deleted }.sorted { $0.name.localizedCompare($1.name) == .orderedAscending } }
+
+    func save(_ med: Medication) {
+        put(med, in: \.medicationsRaw)
+        Reminders.refresh(self)
+    }
+
+    func remove(_ med: Medication) {
+        var m = med
+        m.deleted = true
+        put(m, in: \.medicationsRaw)
+        Reminders.refresh(self)
+    }
+
+    func dose(_ med: UUID, on day: Date, minute: Int) -> MedDose? {
+        let key = MedDose.key(med, VitaminMark.dayKey(day), minute)
+        return dosesRaw.first { $0.key == key && !$0.deleted }
+    }
+
+    func setDose(taken: Bool, med: UUID, on day: Date, minute: Int) {
+        let dayKey = VitaminMark.dayKey(day)
+        let key = MedDose.key(med, dayKey, minute)
+        var d = dosesRaw.first { $0.key == key } ?? MedDose(medID: med, day: dayKey, minute: minute)
+        d.deleted = !taken
+        d.takenAt = Date()
+        d.author = profile.myName
+        put(d, in: \.dosesRaw)
+        Reminders.refresh(self)
+    }
+
+    /// Bir günün dozları, saate göre.
+    func doses(on day: Date) -> [(med: Medication, minute: Int, taken: MedDose?)] {
+        medications.filter { $0.isActive(on: day) }
+            .flatMap { m in m.times.map { (med: m, minute: $0, taken: dose(m.id, on: day, minute: $0)) } }
+            .sorted { $0.minute < $1.minute }
+    }
+
     var appointments: [Appointment] { appointmentsRaw.filter { !$0.deleted }.sorted { $0.date < $1.date } }
 
     func save(_ appointment: Appointment) {
@@ -348,6 +393,7 @@ final class Store: ObservableObject {
         !entries.isEmpty || !gifts.isEmpty || !questions.isEmpty || !measurements.isEmpty
             || marksRaw.contains { !$0.deleted } || vitaminsRaw.contains { !$0.deleted } || photosRaw.contains { !$0.deleted } || nursing != nil
             || appointmentsRaw.contains { !$0.deleted }
+            || medicationsRaw.contains { !$0.deleted } || dosesRaw.contains { !$0.deleted }
     }
 
     /// Deneme kayıtlarını siler. Silinenler "silindi" işaretiyle eşitlenir ki diğer telefondan da kalksın.
@@ -373,6 +419,8 @@ final class Store: ObservableObject {
         wipe(&vitaminsRaw)
         wipe(&photosRaw)
         wipe(&appointmentsRaw)
+        wipe(&medicationsRaw)
+        wipe(&dosesRaw)
         refresh()
         save()
         for name in names { CloudSync.shared.markDirty(name) }
@@ -392,6 +440,7 @@ final class Store: ObservableObject {
         names += giftsRaw.map(\.recordName) + questionsRaw.map(\.recordName) + measurementsRaw.map(\.recordName)
         names += marksRaw.map(\.recordName) + vitaminsRaw.map(\.recordName) + photosRaw.map(\.recordName)
         names += appointmentsRaw.map(\.recordName)
+        names += medicationsRaw.map(\.recordName) + dosesRaw.map(\.recordName)
         if profile.babyModified != nil { names.append(Store.profileRecordName) }
         return names
     }
@@ -419,6 +468,8 @@ final class Store: ObservableObject {
         case "v-": return encode(vitaminsRaw.first { $0.recordName == name })
         case "p-": return encode(photosRaw.first { $0.recordName == name })
         case "a-": return encode(appointmentsRaw.first { $0.recordName == name })
+        case "i-": return encode(medicationsRaw.first { $0.recordName == name })
+        case "k-": return encode(dosesRaw.first { $0.recordName == name })
         default: return nil
         }
     }
@@ -486,6 +537,8 @@ final class Store: ObservableObject {
             case "v-": if merge(record.data, as: VitaminMark.self, into: \.vitaminsRaw) { won.insert(name) }
             case "p-": if merge(record.data, as: Photo.self, into: \.photosRaw) { won.insert(name) }
             case "a-": if merge(record.data, as: Appointment.self, into: \.appointmentsRaw) { won.insert(name) }
+            case "i-": if merge(record.data, as: Medication.self, into: \.medicationsRaw) { won.insert(name) }
+            case "k-": if merge(record.data, as: MedDose.self, into: \.dosesRaw) { won.insert(name) }
             default: continue
             }
         }

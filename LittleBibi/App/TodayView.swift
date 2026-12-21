@@ -36,6 +36,7 @@ struct TodayView: View {
                         quickGrid
                         handoverCard(now: now)
                         healthCard(now: now)
+                        medsCard(now: now)
                         todayList(now: now)
                     }
                     .padding(.horizontal, 16)
@@ -124,6 +125,30 @@ struct TodayView: View {
         .padding(14)
         .background(Theme.sleep, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+
+    /// Annenin bugünkü ilaçları. İlaç girildiyse görünür.
+    @ViewBuilder
+    private func medsCard(now: Date) -> some View {
+        let today = store.doses(on: now)
+        if !today.isEmpty {
+            Card {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Text("Annenin ilaçları")
+                            .font(.headline)
+                            .foregroundStyle(Theme.ink)
+                        Spacer()
+                        Text("\(today.filter { $0.taken != nil }.count)/\(today.count)")
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(Theme.muted)
+                    }
+                    ForEach(Array(today.enumerated()), id: \.offset) { _, item in
+                        DoseRow(med: item.med, minute: item.minute, taken: item.taken, day: now)
+                    }
+                }
+            }
+        }
     }
 
     /// D vitamini, sıradaki kontrol ve bekleyen sorular. Yalnızca doğumdan sonra görünür.

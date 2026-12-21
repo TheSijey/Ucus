@@ -9,6 +9,7 @@ struct HealthView: View {
         case schedule = "Takvim"
         case questions = "Sorular"
         case growth = "Gelişim"
+        case mother = "Anne"
         var id: String { rawValue }
     }
 
@@ -27,6 +28,7 @@ struct HealthView: View {
                 case .schedule: ScheduleList()
                 case .questions: QuestionList()
                 case .growth: GrowthList()
+                case .mother: MotherList()
                 }
             }
             .background(Theme.bg.ignoresSafeArea())

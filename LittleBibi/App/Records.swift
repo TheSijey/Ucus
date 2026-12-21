@@ -140,6 +140,69 @@ struct VitaminMark: SyncRecord, Identifiable, Equatable {
     }
 }
 
+// MARK: Annenin ilaçları
+
+/// Annenin doktorun verdiği ilacı. Uygulama yalnızca hatırlatır.
+struct Medication: SyncRecord, Identifiable, Equatable {
+    var id = UUID()
+    var name: String = ""
+    /// Ör. "1 tablet"
+    var dose: String = ""
+    /// Günün dakikası olarak saatler (ör. 9*60 = 09:00), sıralı.
+    var times: [Int] = [9 * 60]
+    var startDate: Date = Calendar.current.startOfDay(for: Date())
+    /// nil: sürekli.
+    var endDate: Date? = nil
+    var note: String = ""
+    var author: String = ""
+    var modified: Date = Date()
+    var deleted: Bool = false
+
+    var recordName: String { "i-" + id.uuidString }
+
+    var title: String {
+        let d = dose.trimmingCharacters(in: .whitespaces)
+        return d.isEmpty ? name : "\(name) · \(d)"
+    }
+
+    var timesText: String { times.map(Medication.timeText).joined(separator: ", ") }
+
+    func isActive(on day: Date) -> Bool {
+        let cal = Calendar.current
+        let d = cal.startOfDay(for: day)
+        if d < cal.startOfDay(for: startDate) { return false }
+        if let endDate, d > cal.startOfDay(for: endDate) { return false }
+        return true
+    }
+
+    static func timeText(_ minute: Int) -> String {
+        String(format: "%02d:%02d", minute / 60, minute % 60)
+    }
+
+    static func date(_ minute: Int, on day: Date) -> Date {
+        Calendar.current.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: day) ?? day
+    }
+}
+
+/// Bir ilaç dozunun alındığı işareti.
+struct MedDose: SyncRecord, Identifiable, Equatable {
+    var medID: UUID
+    var day: String
+    var minute: Int
+    var takenAt: Date = Date()
+    var author: String = ""
+    var modified: Date = Date()
+    var deleted: Bool = false
+
+    var key: String { MedDose.key(medID, day, minute) }
+    var id: String { key }
+    var recordName: String { "k-" + key }
+
+    static func key(_ med: UUID, _ day: String, _ minute: Int) -> String {
+        "\(med.uuidString)-\(day)-\(minute)"
+    }
+}
+
 // MARK: Doktor randevuları
 
 /// Ailenin kendi girdiği randevu (ör. çocuk doktoru kontrolü).
