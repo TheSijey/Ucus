@@ -410,25 +410,38 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    // Bu iki yöntem bilerek completionHandler'lı: async sürümleri bitişi arka planda bildiriyor ve
+    // bildirime dokununca iOS "Call must be made on main thread" ile uygulamayı kapatıyor.
+
     /// Uygulama açıkken de hatırlatma görünsün.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .sound, .list]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        DispatchQueue.main.async {
+            completionHandler([.banner, .sound, .list])
+        }
     }
 
-    /// İlaç bildirimindeki "Aldım".
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+    /// Bildirime dokunma ve ilaç bildirimindeki "Aldım".
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         guard response.actionIdentifier == "taken",
               let medText = info["med"] as? String, let med = UUID(uuidString: medText),
-              let dayText = info["day"] as? String, let minute = info["minute"] as? Int else { return }
-        await MainActor.run {
-            let parts = dayText.split(separator: "-").compactMap { Int($0) }
-            var comps = DateComponents()
-            if parts.count == 3 { comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2] }
-            let day = Calendar.current.date(from: comps) ?? Date()
-            Store.shared.setDose(taken: true, med: med, on: day, minute: minute)
+              let dayText = info["day"] as? String, let minute = info["minute"] as? Int else {
+            DispatchQueue.main.async { completionHandler() }
+            return
         }
-        await CloudSync.shared.sync()
+        DispatchQueue.main.async {
+            Task { @MainActor in
+                let parts = dayText.split(separator: "-").compactMap { Int($0) }
+                var comps = DateComponents()
+                if parts.count == 3 { comps.year = parts[0]; comps.month = parts[1]; comps.day = parts[2] }
+                let day = Calendar.current.date(from: comps) ?? Date()
+                Store.shared.setDose(taken: true, med: med, on: day, minute: minute)
+                await CloudSync.shared.sync()
+                completionHandler()
+            }
+        }
     }
 
     /// iCloud'dan gelen sessiz bildirim: diğer telefonda bir şey değişti.
