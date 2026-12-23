@@ -525,6 +525,68 @@ final class Store: ObservableObject {
         Reminders.refresh(self)
     }
 
+    /// Toplu temizlikte silinen kayıtlar. Hepsi aynı anda işaretlendiği için tek tek silinenlerden ayrılır.
+    struct ClearedBatch: Identifiable {
+        let date: Date
+        let count: Int
+        var id: Date { date }
+    }
+
+    private static func batchKey(_ d: Date) -> Int { Int((d.timeIntervalSinceReferenceDate * 1000).rounded()) }
+
+    /// Son 30 günde topluca temizlenenler, en yeni önce.
+    var clearedBatches: [ClearedBatch] {
+        var dates: [Date] = all.filter(\.deleted).map(\.modified)
+        func collect<T: SyncRecord>(_ list: [T]) { dates += list.filter { $0.deleted }.map { $0.modified } }
+        collect(giftsRaw)
+        collect(questionsRaw)
+        collect(measurementsRaw)
+        collect(marksRaw)
+        collect(vitaminsRaw)
+        collect(photosRaw)
+        collect(appointmentsRaw)
+        collect(medicationsRaw)
+        collect(dosesRaw)
+        let limit = Date().addingTimeInterval(-30 * 86_400)
+        return Dictionary(grouping: dates.filter { $0 > limit }, by: Store.batchKey)
+            .values
+            .filter { $0.count >= 2 }
+            .map { ClearedBatch(date: $0[0], count: $0.count) }
+            .sorted { $0.date > $1.date }
+    }
+
+    /// Topluca temizlenen kayıtları geri getirir; ailedeki diğer telefonlara da geri gelir.
+    func restore(_ batch: ClearedBatch) {
+        let key = Store.batchKey(batch.date)
+        let now = Date()
+        var names: [String] = []
+        func revive<T: SyncRecord>(_ list: inout [T]) {
+            for i in list.indices where list[i].deleted && Store.batchKey(list[i].modified) == key {
+                list[i].deleted = false
+                list[i].modified = now
+                names.append(list[i].recordName)
+            }
+        }
+        for i in all.indices where all[i].deleted && Store.batchKey(all[i].modified) == key {
+            all[i].deleted = false
+            all[i].modified = now
+            names.append(Store.recordName(all[i].id))
+        }
+        revive(&giftsRaw)
+        revive(&questionsRaw)
+        revive(&measurementsRaw)
+        revive(&marksRaw)
+        revive(&vitaminsRaw)
+        revive(&photosRaw)
+        revive(&appointmentsRaw)
+        revive(&medicationsRaw)
+        revive(&dosesRaw)
+        refresh()
+        save()
+        for name in names { CloudSync.shared.markDirty(name) }
+        Reminders.refresh(self)
+    }
+
     // MARK: Aile eşitlemesi
 
     static let profileRecordName = "profile"

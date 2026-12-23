@@ -14,6 +14,8 @@ struct SettingsView: View {
     @State private var confirmStop = false
     @State private var confirmLeave = false
     @State private var confirmClear = false
+    @State private var clearText = ""
+    @State private var restored: Int?
     @State private var cleared = false
     @AppStorage(Reminders.scheduleKey) private var remindSchedule = false
     @AppStorage(Reminders.vitaminKey) private var remindVitamin = false
@@ -29,6 +31,7 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                restoreSection
                 Section {
                     NavigationLink {
                         GiftsView()
@@ -133,10 +136,13 @@ struct SettingsView: View {
                     Text("Dışa aktarılan dosya Excel ve Numbers ile açılır.")
                 }
                 Section {
-                    Button("Tüm kayıtları temizle", role: .destructive) { confirmClear = true }
+                    Button("Tüm kayıtları temizle", role: .destructive) {
+                        clearText = ""
+                        confirmClear = true
+                    }
                         .disabled(!store.hasAnyRecords)
                     if cleared {
-                        Text("Kayıtlar temizlendi.")
+                        Text("Kayıtlar temizlendi. 30 gün içinde bu sayfanın en üstünden geri yükleyebilirsiniz.")
                             .font(.footnote)
                             .foregroundStyle(Theme.muted)
                     }
@@ -145,12 +151,20 @@ struct SettingsView: View {
                 } footer: {
                     Text("Bakım kayıtları, takı defteri, sorular, ölçümler, takvim ve D vitamini işaretleri silinir; eşinizin telefonundan da kalkar. Bebek adı, doğum tarihi, ayarlar ve aile paylaşımı olduğu gibi kalır.")
                 }
-                .confirmationDialog("Tüm kayıtlar iki telefondan da silinsin mi? Bu işlem geri alınamaz.", isPresented: $confirmClear, titleVisibility: .visible) {
+                .alert("Bütün kayıtlar silinsin mi?", isPresented: $confirmClear) {
+                    TextField("sil", text: $clearText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
                     Button("Hepsini sil", role: .destructive) {
+                        let typed = clearText.trimmingCharacters(in: .whitespaces).lowercased(with: Locale(identifier: "tr_TR"))
+                        guard typed == "sil" || typed == "sıl" else { return }
                         store.clearAllRecords()
                         cleared = true
+                        restored = nil
                     }
                     Button("Vazgeç", role: .cancel) {}
+                } message: {
+                    Text("Ailedeki bütün telefonlardan silinir. Onaylamak için \"sil\" yazın.")
                 }
                 Section("Hakkında") {
                     LabeledContent("Sürüm", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
@@ -179,6 +193,39 @@ struct SettingsView: View {
             .onChange(of: born) { _, _ in commit() }
             .onChange(of: birthDate) { _, _ in commit() }
             .onChange(of: sex) { _, _ in commit() }
+        }
+    }
+
+    /// Son 30 günde "Tüm kayıtları temizle" kullanıldıysa en üstte görünür.
+    @ViewBuilder
+    private var restoreSection: some View {
+        let batches = store.clearedBatches
+        if !batches.isEmpty || restored != nil {
+            Section {
+                if let restored {
+                    Label("\(restored) kayıt geri yüklendi.", systemImage: "checkmark.circle.fill")
+                        .foregroundStyle(Theme.burpInk)
+                }
+                ForEach(batches) { batch in
+                    Button {
+                        store.restore(batch)
+                        restored = batch.count
+                        cleared = false
+                    } label: {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Label("\(batch.count) kaydı geri yükle", systemImage: "arrow.uturn.backward.circle.fill")
+                                .font(.body.weight(.semibold))
+                            Text("\(Fmt.dateTime(batch.date)) tarihinde temizlenmiş")
+                                .font(.footnote)
+                                .foregroundStyle(Theme.muted)
+                        }
+                    }
+                }
+            } header: {
+                Text("Silinen kayıtlar")
+            } footer: {
+                Text("Geri yüklenen kayıtlar ailedeki diğer telefonlara da geri gelir. Sonradan girdikleriniz etkilenmez.")
+            }
         }
     }
 
