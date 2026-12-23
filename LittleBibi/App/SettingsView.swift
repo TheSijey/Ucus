@@ -159,6 +159,7 @@ struct SettingsView: View {
                         .foregroundStyle(Theme.muted)
                 }
             }
+            .keyboardDismissable()
             .navigationTitle("Diğer")
             .confirmationDialog("Paylaşım durdurulsun mu? Eşiniz yeni kayıtları göremez.", isPresented: $confirmStop, titleVisibility: .visible) {
                 Button("Paylaşımı durdur", role: .destructive) {

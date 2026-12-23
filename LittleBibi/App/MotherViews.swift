@@ -266,6 +266,7 @@ struct MedicationEditor: View {
                     }
                 }
             }
+            .keyboardDismissable()
             .navigationTitle(isNew ? "Yeni ilaç" : "İlaç")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

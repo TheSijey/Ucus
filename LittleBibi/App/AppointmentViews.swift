@@ -103,6 +103,7 @@ struct AppointmentEditor: View {
                     }
                 }
             }
+            .keyboardDismissable()
             .navigationTitle(isNew ? "Yeni randevu" : "Randevu")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

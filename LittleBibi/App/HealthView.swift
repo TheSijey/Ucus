@@ -214,6 +214,13 @@ private struct QuestionList: View {
                 HStack(spacing: 10) {
                     TextField("Aklınıza gelen soruyu yazın", text: $draft, axis: .vertical)
                         .lineLimit(1...4)
+                        .submitLabel(.done)
+                        .onChange(of: draft) { old, new in
+                            // Çok satırlı alanda dönüş tuşu satır açar; burada soruyu ekleyip klavyeyi kapatsın.
+                            guard new == old + "\n" else { return }
+                            draft = old
+                            add()
+                        }
                     Button {
                         add()
                     } label: {
@@ -260,6 +267,7 @@ private struct QuestionList: View {
             }
         }
         .scrollContentBackground(.hidden)
+        .keyboardDismissable()
         .sheet(item: $editing) { q in
             QuestionEditor(question: q)
         }
@@ -307,6 +315,7 @@ private struct QuestionList: View {
     }
 
     private func add() {
+        Keyboard.hide()
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         store.save(Question(text: text))
@@ -484,6 +493,7 @@ private struct QuestionEditor: View {
                     }
                 }
             }
+            .keyboardDismissable()
             .navigationTitle("Soru")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: picks) { _, items in
@@ -623,6 +633,7 @@ private struct ExamModeView: View {
             }
             .padding(20)
             .background(Theme.bg.ignoresSafeArea())
+            .keyboardDismissable()
             .navigationTitle("Muayene")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -634,6 +645,7 @@ private struct ExamModeView: View {
     }
 
     private func next() {
+        Keyboard.hide()
         answer = ""
         index += 1
         while index < questionIDs.count, current == nil { index += 1 }
@@ -877,6 +889,7 @@ private struct MeasurementEditor: View {
                     }
                 }
             }
+            .keyboardDismissable()
             .navigationTitle(isNew ? "Ölçüm ekle" : "Ölçüm")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

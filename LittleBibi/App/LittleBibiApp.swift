@@ -116,6 +116,7 @@ struct OnboardingView: View {
                     .listRowBackground(Color.clear)
                 }
             }
+            .keyboardDismissable()
             .navigationTitle("Kurulum")
             .navigationBarTitleDisplayMode(.inline)
         }

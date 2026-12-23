@@ -63,6 +63,7 @@ struct EntryEditor: View {
                     }
                 }
             }
+            .keyboardDismissable()
             .navigationTitle(isNew ? "\(original.kind.title) ekle" : original.kind.title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

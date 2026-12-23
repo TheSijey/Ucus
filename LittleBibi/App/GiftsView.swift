@@ -186,6 +186,7 @@ private struct GiftEditor: View {
                     }
                 }
             }
+            .keyboardDismissable()
             .navigationTitle(isNew ? "Takı ekle" : "Takı")
             .navigationBarTitleDisplayMode(.inline)
             .onChange(of: gift.kind) { _, new in
