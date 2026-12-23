@@ -31,6 +31,17 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section("Bebek") {
+                    TextField("Bebeğin adı", text: $babyName)
+                    Toggle("Bebek doğdu", isOn: $born)
+                    if born {
+                        DateRow("Doğum tarihi", selection: $birthDate, in: ...Date(), displayedComponents: .date)
+                    }
+                    Picker("Cinsiyet", selection: $sex) {
+                        Text("Seçilmedi").tag(BabySex?.none)
+                        ForEach(BabySex.allCases) { Text($0.title).tag(BabySex?.some($0)) }
+                    }
+                }
                 Section {
                     NavigationLink {
                         GiftsView()
@@ -43,17 +54,6 @@ struct SettingsView: View {
                                     .foregroundStyle(Theme.muted)
                             }
                         }
-                    }
-                }
-                Section("Bebek") {
-                    TextField("Bebeğin adı", text: $babyName)
-                    Toggle("Bebek doğdu", isOn: $born)
-                    if born {
-                        DateRow("Doğum tarihi", selection: $birthDate, in: ...Date(), displayedComponents: .date)
-                    }
-                    Picker("Cinsiyet", selection: $sex) {
-                        Text("Seçilmedi").tag(BabySex?.none)
-                        ForEach(BabySex.allCases) { Text($0.title).tag(BabySex?.some($0)) }
                     }
                 }
                 Section {
