@@ -216,6 +216,9 @@ struct BriefingView: View {
                     Tile(title: L("Tip", "Type"), value: s.aircraftType)
                     Tile(title: "Stand", value: s.stand, color: Palette.stand)
                 }
+                if let o = BriefingStore.shared.notes(BriefingStore.key(for: s)).ofp {
+                    OFPInfoRow(info: o)
+                }
                 if let r = s.turn?.returnFlight {
                     Text(L("Dönüş", "Return") + ": \(r) · \(FlightHelpers.hm(s.turn?.returnDeparture)) → \(FlightHelpers.hm(s.turn?.returnArrival))")
                         .font(.footnote).foregroundStyle(Palette.secondary)
@@ -430,6 +433,25 @@ struct PresentationView: View {
                     ].compactMap { $0 }.joined(separator: " · "))
                     .font(.title2).foregroundStyle(.white.opacity(0.85))
                 }
+                if let o = notes.ofp {
+                    HStack(spacing: 28) {
+                        if let fl = o.maxLevel {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L("Uçuş irtifası", "Cruise level")).font(.headline).foregroundStyle(Palette.secondary)
+                                Text("FL\(fl)").font(.system(size: 40, weight: .heavy)).foregroundStyle(Palette.stand)
+                            }
+                        }
+                        if let t = o.tripSpoken {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(L("Uçuş süresi", "Flight time")).font(.headline).foregroundStyle(Palette.secondary)
+                                Text(t).font(.system(size: 40, weight: .heavy))
+                            }
+                        }
+                    }
+                    if !o.climbs.isEmpty, let p = o.levelProfile {
+                        Text(p).font(.title3.monospaced()).foregroundStyle(.white.opacity(0.85))
+                    }
+                }
                 if !notes.defects.isEmpty {
                     VStack(alignment: .leading, spacing: 14) {
                         Text(L("Kabin arızaları", "Cabin defects")).font(.title2.bold()).foregroundStyle(Palette.warn)
@@ -512,5 +534,22 @@ struct AirportDigest: View {
         }
         .buttonStyle(.plain)
         .task { await store.load(icao) }
+    }
+}
+
+
+/// Brifing uçuş kartında OFP'den gelen irtifa ve trip süresi.
+struct OFPInfoRow: View {
+    let info: OFPInfo
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                if let fl = info.maxLevel { Tile(title: L("Uçuş irtifası", "Cruise level"), value: "FL\(fl)", color: Palette.stand) }
+                if let t = info.tripTime { Tile(title: "Trip", value: t + (info.tripFuel.map { " · \($0) kg" } ?? "")) }
+            }
+            if !info.climbs.isEmpty, let p = info.levelProfile {
+                Label(p, systemImage: "arrow.up.right").font(.footnote.monospaced()).foregroundStyle(Palette.secondary)
+            }
+        }
     }
 }

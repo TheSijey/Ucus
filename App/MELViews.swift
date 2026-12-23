@@ -135,6 +135,7 @@ struct MELCard: View {
         if let type = UTType(filenameExtension: url.pathExtension), type.conforms(to: .image) {
             if let img = UIImage(contentsOfFile: url.path) { apply(await OFPMelParser.recognize(img), fromImage: true) }
         } else if let text = NotamParser.pdfText(url) {
+            briefing.addOFPInfo(from: text, key: key)
             apply(text)
         }
     }

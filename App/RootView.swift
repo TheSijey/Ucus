@@ -76,6 +76,7 @@ struct ContentView: View {
                     let k = BriefingStore.key(for: s)
                     // OFP'de MEL sayfası varsa maddeler brifinge eklenir
                     let melAdded = BriefingStore.shared.addMEL(fromOFP: text, key: k)
+                    BriefingStore.shared.addOFPInfo(from: text, key: k)   // irtifa ve trip süresi
                     let hasMEL = !OFPMelParser.parse(text).items.isEmpty
                     // Sadece MEL sayfası paylaşıldıysa mevcut NOTAM'lar silinmesin
                     if !hasMEL || !NotamParser.parse(text).isEmpty {
