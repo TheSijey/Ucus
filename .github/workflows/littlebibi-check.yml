@@ -1,0 +1,23 @@
+name: LittleBibi build durumu
+on:
+  push:
+    branches: [littlebibi]
+    paths: ['.github/workflows/littlebibi-check.yml']
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    environment: APPLE_TEAM_ID
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          import os, re, textwrap
+          body = re.sub(r"-----(BEGIN|END)[A-Z ]*-----", "", os.environ["ASC_KEY_P8"])
+          body = re.sub(r"[^A-Za-z0-9+/=]", "", body)
+          open("/tmp/k.p8","w").write("-----BEGIN PRIVATE KEY-----\n" + "\n".join(textwrap.wrap(body, 64)) + "\n-----END PRIVATE KEY-----\n")
+          PY
+          python3 LittleBibi/ci/check_ucus.py /tmp/k.p8
