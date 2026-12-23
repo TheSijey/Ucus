@@ -31,7 +31,6 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                restoreSection
                 Section {
                     NavigationLink {
                         GiftsView()
@@ -135,6 +134,7 @@ struct SettingsView: View {
                 } footer: {
                     Text("Dışa aktarılan dosya Excel ve Numbers ile açılır.")
                 }
+                restoreSection
                 Section {
                     Button("Tüm kayıtları temizle", role: .destructive) {
                         clearText = ""
@@ -142,7 +142,7 @@ struct SettingsView: View {
                     }
                         .disabled(!store.hasAnyRecords)
                     if cleared {
-                        Text("Kayıtlar temizlendi. 30 gün içinde bu sayfanın en üstünden geri yükleyebilirsiniz.")
+                        Text("Kayıtlar temizlendi. 30 gün içinde hemen yukarıdaki \"Silinen kayıtlar\" bölümünden geri yükleyebilirsiniz.")
                             .font(.footnote)
                             .foregroundStyle(Theme.muted)
                     }
@@ -196,7 +196,7 @@ struct SettingsView: View {
         }
     }
 
-    /// Son 30 günde "Tüm kayıtları temizle" kullanıldıysa en üstte görünür.
+    /// Son 30 günde "Tüm kayıtları temizle" kullanıldıysa "Veriler"in altında görünür.
     @ViewBuilder
     private var restoreSection: some View {
         let batches = store.clearedBatches
