@@ -46,6 +46,7 @@ final class CloudSync: ObservableObject {
     private lazy var container = CKContainer(identifier: CloudSync.containerID)
     private let defaultsKey = "cloudSyncState"
     private var syncing = false
+    private var shareChecked = false
     private var pending = false
     private var debounce: Task<Void, Never>?
     /// Uygulama davet linkiyle açıldıysa ve veri henüz yüklenmediyse bekleyen davet.
@@ -247,7 +248,17 @@ final class CloudSync: ObservableObject {
         } while syncing && Date() < deadline
     }
 
+    /// Çağıran görev iptal edilse de (ekran kapanması, yeni kayıt) başlamış eşitleme yarıda kesilmez.
     func sync() async {
+        guard state.role != .none else { return }
+        await Task { @MainActor in
+            let background = UIApplication.shared.beginBackgroundTask(withName: "sync")
+            await self.runSync()
+            if background != .invalid { UIApplication.shared.endBackgroundTask(background) }
+        }.value
+    }
+
+    private func runSync() async {
         guard state.role != .none, let store else { return }
         if syncing {
             pending = true
@@ -264,12 +275,34 @@ final class CloudSync: ObservableObject {
                 persist()
                 message = nil
                 await ensureSubscription()
+                await verifyShare()
             } catch {
                 persist()
                 report(error)
                 return
             }
         } while pending
+    }
+
+    /// Sahibin telefonunda "Paylaşım açık" yazısı iCloud'daki gerçek durumu göstersin (açılışta bir kez bakılır).
+    private func verifyShare() async {
+        guard state.role == .owner, state.shareURL != nil, !shareChecked, !busy else { return }
+        let shareID = CKRecord.ID(recordName: CKRecordNameZoneWideShare, zoneID: zoneID)
+        do {
+            let share = try await container.privateCloudDatabase.record(for: shareID) as? CKShare
+            shareChecked = true
+            if let url = share?.url?.absoluteString, url != state.shareURL {
+                state.shareURL = url
+                persist()
+            }
+        } catch let e as CKError where e.code == .unknownItem {
+            shareChecked = true
+            state.shareURL = nil
+            persist()
+            message = "Aile paylaşımı iCloud'da kapanmış. \"Davet linki oluştur\"a basıp yeni linki eşinize gönderin."
+        } catch {
+            // Bağlantı sorunu; sonraki eşitlemede yeniden bakılır.
+        }
     }
 
     private func pull(_ store: Store) async throws {
@@ -307,11 +340,13 @@ final class CloudSync: ObservableObject {
         var failure: Error?
         var start = 0
         while start < names.count {
-            let chunk = names[start..<min(start + 200, names.count)]
-            start += 200
             var sent: [String: String] = [:]
             var records: [CKRecord] = []
-            for name in chunk {
+            // iCloud tek istekte en çok 2 MB alır; fotoğraflar yüzünden boyuta göre bölünür.
+            var bytes = 0
+            while start < names.count, records.count < 200, bytes < 900_000 {
+                let name = names[start]
+                start += 1
                 guard let json = store.cloudJSON(for: name) else {
                     state.dirty.remove(name)
                     continue
@@ -320,6 +355,7 @@ final class CloudSync: ObservableObject {
                 record["json"] = json as CKRecordValue
                 records.append(record)
                 sent[name] = json
+                bytes += json.utf8.count
             }
             if records.isEmpty { continue }
             let result = try await database.modifyRecords(saving: records, deleting: [], savePolicy: .allKeys, atomically: false)
@@ -379,6 +415,9 @@ final class CloudSync: ObservableObject {
             return
         }
         switch ck.code {
+        case .operationCancelled:
+            // Yarıda kesilmiş; sonraki eşitleme kaldığı yerden sürdürür.
+            message = nil
         case .networkUnavailable, .networkFailure, .serviceUnavailable, .requestRateLimited, .zoneBusy:
             message = "Şu an iCloud'a ulaşılamıyor. Bağlantı gelince kendiliğinden eşitlenecek."
         case .notAuthenticated:
@@ -387,7 +426,7 @@ final class CloudSync: ObservableObject {
             message = "iCloud saklama alanı dolu. Yer açılınca eşitleme devam eder."
         case .zoneNotFound, .userDeletedZone:
             if state.role == .participant {
-                message = "Paylaşılan aile alanına ulaşılamadı. Yeni katıldıysanız birkaç saniye içinde düzelir; sürerse eşiniz paylaşımı durdurmuş olabilir."
+                message = "Paylaşılan aile alanına ulaşılamadı. Yeni katıldıysanız birkaç saniye içinde düzelir. Sürerse eşinizden davet linkini yeniden isteyip linke dokunun; kayıtlarınız silinmez."
             } else {
                 state.token = nil
                 persist()

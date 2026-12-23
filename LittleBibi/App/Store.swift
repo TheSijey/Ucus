@@ -605,7 +605,10 @@ final class Store: ObservableObject {
     }
 
     private func encode<T: Encodable>(_ value: T?) -> String? {
-        guard let value, let data = try? JSONEncoder().encode(value) else { return nil }
+        // Alan sırası sabit olsun: gönderilen metin sonradan karşılaştırılıyor, sıra değişirse kayıt hep "bekliyor" kalır.
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .sortedKeys
+        guard let value, let data = try? encoder.encode(value) else { return nil }
         return String(data: data, encoding: .utf8)
     }
 

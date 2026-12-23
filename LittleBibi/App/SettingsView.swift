@@ -296,7 +296,7 @@ struct SettingsView: View {
             case .none:
                 Text("Biriniz \"Eşimle paylaş\"a basıp linki gönderir; diğeri linke dokunur ya da buraya yapıştırır. İkinizin kayıtları birleşir.")
             case .owner:
-                Text("Linki alan herkes kayıtları görebilir ve değiştirebilir; yalnızca ailenizle paylaşın. Devam eden emzirme sayacı paylaşılmaz, biten emzirme paylaşılır.")
+                Text("Linki alan herkes kayıtları görebilir ve değiştirebilir; yalnızca ailenizle paylaşın.")
             case .participant:
                 Text("Kayıtlar eşinizin iCloud'undaki aile alanında tutulur ve iki telefonda da görünür.")
             }
