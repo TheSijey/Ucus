@@ -87,13 +87,13 @@ final class CloudSync: ObservableObject {
 
     // MARK: Yerel değişiklikler
 
-    func markDirty(_ name: String) {
+    func markDirty(_ name: String, delay: Double = 1.5) {
         guard state.role != .none else { return }
         state.dirty.insert(name)
         persist()
         debounce?.cancel()
         debounce = Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
             if Task.isCancelled { return }
             await sync()
         }
@@ -235,6 +235,17 @@ final class CloudSync: ObservableObject {
     }
 
     // MARK: Eşitleme
+
+    /// Son hâli almaya çalışır ama internet yavaşsa en çok bu kadar bekler.
+    func freshen(maxWait: Double) async {
+        guard state.role != .none else { return }
+        if !syncing, let last = state.lastSync, Date().timeIntervalSince(last) < 5 { return }
+        if !syncing { Task { @MainActor in await self.sync() } }
+        let deadline = Date().addingTimeInterval(maxWait)
+        repeat {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        } while syncing && Date() < deadline
+    }
 
     func sync() async {
         guard state.role != .none, let store else { return }

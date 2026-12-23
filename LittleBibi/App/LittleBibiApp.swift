@@ -49,7 +49,8 @@ struct RootView: View {
             Reminders.refresh(store)
             while !Task.isCancelled {
                 await CloudSync.shared.sync()
-                try? await Task.sleep(nanoseconds: 20_000_000_000)
+                // Emzirme sürerken diğer telefonun dokunuşları çabuk görünsün.
+                try? await Task.sleep(nanoseconds: store.nursing == nil ? 15_000_000_000 : 4_000_000_000)
             }
         }
         .onOpenURL { url in

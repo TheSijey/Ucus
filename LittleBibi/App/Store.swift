@@ -21,6 +21,7 @@ final class Store: ObservableObject {
         var appointments: [Appointment]?
         var medications: [Medication]?
         var doses: [MedDose]?
+        var nursingMeta: SharedNursing?
     }
 
     /// Silinmemiş kayıtlar, en yeni en üstte.
@@ -38,11 +39,10 @@ final class Store: ObservableObject {
     @Published private(set) var appointmentsRaw: [Appointment] = []
     @Published private(set) var medicationsRaw: [Medication] = []
     @Published private(set) var dosesRaw: [MedDose] = []
-    /// Ailedeki başka bir telefonda devam eden emzirme.
-    @Published private(set) var remoteNursing: SharedNursing?
 
     private var all: [Entry] = []
-    private var sharedNursingModified = Date.distantPast
+    /// Ortak sayacın kimin başlattığı, son değişme zamanı ve biten emzirmeler ("active" burada kullanılmaz).
+    private var nursingMeta = SharedNursing(active: nil, author: "", device: "", modified: .distantPast)
     private let fileURL: URL
 
     /// Bu telefonun kimliği; kendi emzirme sayacımızı diğerininkinden ayırır.
@@ -71,6 +71,11 @@ final class Store: ObservableObject {
             appointmentsRaw = db.appointments ?? []
             medicationsRaw = db.medications ?? []
             dosesRaw = db.doses ?? []
+            if let meta = db.nursingMeta {
+                nursingMeta = meta
+            } else if let n = db.nursing {
+                nursingMeta = SharedNursing(active: nil, author: db.profile.myName, device: Store.deviceID, modified: n.startedAt)
+            }
         }
         refresh()
         NursingActivity.sync(self)
@@ -84,7 +89,7 @@ final class Store: ObservableObject {
     private func save() {
         let db = Database(profile: profile, entries: all, nursing: nursing, gifts: giftsRaw, questions: questionsRaw,
                           measurements: measurementsRaw, marks: marksRaw, vitamins: vitaminsRaw, photos: photosRaw,
-                          appointments: appointmentsRaw, medications: medicationsRaw, doses: dosesRaw)
+                          appointments: appointmentsRaw, medications: medicationsRaw, doses: dosesRaw, nursingMeta: nursingMeta)
         guard let data = try? JSONEncoder().encode(db) else { return }
         try? data.write(to: fileURL, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
     }
@@ -209,12 +214,20 @@ final class Store: ObservableObject {
 
     /// Sayacı bitirip kayda çevirir. Bir saniyeden kısa ise kayıt oluşturmaz.
     func finishNursing() {
-        guard var n = nursing else { return }
+        guard let n = nursing else { return }
+        let author = nursingMeta.author
+        setNursing(nil)
+        record(n, author: author)
+    }
+
+    /// Sayacı kayda çevirir. Kaydın kimliği sayacınkiyle aynıdır; iki telefon birden bitirse de tek kayıt olur.
+    private func record(_ session: ActiveNursing, author: String) {
+        var n = session
         let now = Date()
         n.stopClock(at: now)
-        setNursing(nil)
         guard n.left + n.right >= 1 else { return }
         var e = Entry(kind: .nursing, start: n.startedAt)
+        e.author = author
         e.id = n.id
         e.end = now
         e.leftSeconds = Int(n.left.rounded())
@@ -227,12 +240,96 @@ final class Store: ObservableObject {
         setNursing(nil)
     }
 
+    /// Emzirmeyi başka bir telefon başlattıysa başlatanın adı.
+    var nursingStarter: String? {
+        guard nursing != nil, nursingMeta.device != Store.deviceID else { return nil }
+        return nursingMeta.author.isEmpty ? "Ailenizden biri" : nursingMeta.author
+    }
+
     private func setNursing(_ n: ActiveNursing?) {
+        if nursing == nil, n != nil {
+            nursingMeta.author = profile.myName
+            nursingMeta.device = Store.deviceID
+        }
+        if n == nil, let old = nursing { markEnded([old.id]) }
         nursing = n
-        sharedNursingModified = Date()
+        // Üzerine dokunduğumuz hâlden her zaman yeni olsun (telefon saatleri farklı olsa da).
+        nursingMeta.modified = max(Date(), nursingMeta.modified.addingTimeInterval(0.001))
         save()
         NursingActivity.sync(self)
-        CloudSync.shared.markDirty(Store.nursingRecordName)
+        CloudSync.shared.markDirty(Store.nursingRecordName, delay: 0.2)
+    }
+
+    private func markEnded(_ ids: [UUID]) {
+        var list = nursingMeta.ended ?? []
+        for id in ids where !list.contains(id) { list.append(id) }
+        nursingMeta.ended = Array(list.suffix(20))
+    }
+
+    /// Buluttaki sayacı bu telefondakiyle birleştirir. Bizde gönderilecek bir fark kalmadıysa true döner.
+    private func mergeNursing(_ rn: SharedNursing) -> Bool {
+        defer {
+            save()
+            NursingActivity.sync(self)
+        }
+        markEnded(rn.ended ?? [])
+        let ended = Set(nursingMeta.ended ?? [])
+        func alive(_ n: ActiveNursing?) -> ActiveNursing? {
+            guard let n, !ended.contains(n.id), !all.contains(where: { $0.id == n.id }) else { return nil }
+            return n
+        }
+        func adopt(_ n: ActiveNursing) {
+            nursing = n
+            nursingMeta.author = rn.author
+            nursingMeta.device = rn.device
+            nursingMeta.modified = rn.modified
+        }
+        let cloudKnowsEnded = ended.isSubset(of: Set(rn.ended ?? []))
+        let local = alive(nursing)
+        let remote = alive(rn.active)
+
+        switch (local, remote) {
+        case (nil, nil):
+            nursing = nil
+            if rn.active != nil {
+                // Bulutta bitmiş bir emzirme sürüyor görünüyor; düzelt.
+                nursingMeta.modified = max(Date(), rn.modified.addingTimeInterval(0.001))
+                CloudSync.shared.markDirty(Store.nursingRecordName, delay: 0.2)
+                return false
+            }
+            nursingMeta.modified = max(nursingMeta.modified, rn.modified)
+            return cloudKnowsEnded
+        case (nil, .some(let r)):
+            adopt(r)
+            return cloudKnowsEnded
+        case (.some, nil):
+            CloudSync.shared.markDirty(Store.nursingRecordName, delay: 0.2)
+            return false
+        case (.some(let l), .some(let r)) where l.id == r.id:
+            if rn.modified > nursingMeta.modified {
+                adopt(r)
+                return cloudKnowsEnded
+            }
+            if rn.modified < nursingMeta.modified {
+                CloudSync.shared.markDirty(Store.nursingRecordName, delay: 0.2)
+                return false
+            }
+            return cloudKnowsEnded
+        case (.some(let l), .some(let r)):
+            // İki telefon aynı anda ayrı sayaç başlatmış: önce başlayan kalır (arada 4 saatten çok varsa yeni olan).
+            let gap = abs(l.startedAt.timeIntervalSince(r.startedAt))
+            let remoteWins = gap == 0 ? r.id.uuidString < l.id.uuidString
+                : (gap > 4 * 3600 ? r.startedAt > l.startedAt : r.startedAt < l.startedAt)
+            if remoteWins {
+                let author = nursingMeta.author
+                markEnded([l.id])
+                adopt(r)
+                // Bir dakikadan uzunsa emek kaybolmasın, ayrı kayıt olarak dursun.
+                if l.total(at: Date()) >= 60 { record(l, author: author) }
+            }
+            CloudSync.shared.markDirty(Store.nursingRecordName, delay: 0.2)
+            return false
+        }
     }
 
     // MARK: Takı, sorular, gelişim, takvim, D vitamini
@@ -457,7 +554,8 @@ final class Store: ObservableObject {
             return encode(SharedProfile(babyName: profile.babyName, birthDate: profile.birthDate, modified: modified, babySex: profile.babySex))
         }
         if name == Store.nursingRecordName {
-            return encode(SharedNursing(active: nursing, author: profile.myName, device: Store.deviceID, modified: sharedNursingModified))
+            return encode(SharedNursing(active: nursing, author: nursingMeta.author, device: nursingMeta.device,
+                                        modified: nursingMeta.modified, ended: nursingMeta.ended))
         }
         switch name.prefix(2) {
         case "e-": return encode(all.first { Store.recordName($0.id) == name })
@@ -490,6 +588,7 @@ final class Store: ObservableObject {
     func applyRemote(_ records: [(name: String, data: Data)]) -> Set<String> {
         var won = Set<String>()
         var entriesChanged = false
+        var sharedNursing: SharedNursing?
         var index: [UUID: Int] = [:]
         for (i, e) in all.enumerated() { index[e.id] = i }
         let decoder = JSONDecoder()
@@ -508,11 +607,7 @@ final class Store: ObservableObject {
                 continue
             }
             if name == Store.nursingRecordName {
-                if let rn = try? decoder.decode(SharedNursing.self, from: record.data), rn.device != Store.deviceID {
-                    remoteNursing = rn.active == nil ? nil : rn
-                    NursingActivity.sync(self)
-                    if rn.modified > sharedNursingModified { won.insert(name) }
-                }
+                sharedNursing = try? decoder.decode(SharedNursing.self, from: record.data)
                 continue
             }
             switch name.prefix(2) {
@@ -543,6 +638,8 @@ final class Store: ObservableObject {
             }
         }
         if entriesChanged { refresh() }
+        // Kayıtlardan sonra: biten emzirmenin kaydı aynı pakette gelmiş olabilir.
+        if let sharedNursing, mergeNursing(sharedNursing) { won.insert(Store.nursingRecordName) }
         if !won.isEmpty {
             save()
             Reminders.refresh(self)
@@ -585,19 +682,19 @@ final class Store: ObservableObject {
 }
 
 /// Emzirme sayacını kilit ekranında ve Dynamic Island'da gösterir.
-/// Bu telefonda emzirme varsa onu, yoksa ailede başka telefonda devam eden emzirmeyi gösterir.
+/// Emzirmeyi hangi telefon başlatmış olursa olsun butonlar her telefonda çalışır.
 @MainActor
 enum NursingActivity {
     private static var task: Task<Void, Never>?
 
     static func sync(_ store: Store) {
-        let local = store.nursing
-        let remote = store.remoteNursing
+        let nursing = store.nursing
+        let starter = store.nursingStarter
         let name = store.profile.babyName
         let previous = task
         task = Task { @MainActor in
             await previous?.value
-            await update(local: local, remote: remote, babyName: name)
+            await update(nursing: nursing, author: starter, babyName: name)
         }
     }
 
@@ -606,15 +703,10 @@ enum NursingActivity {
         await task?.value
     }
 
-    private static func update(local: ActiveNursing?, remote: SharedNursing?, babyName: String) async {
+    private static func update(nursing: ActiveNursing?, author: String?, babyName: String) async {
         var state: NursingAttributes.ContentState?
-        var author: String?
-        if let n = local, let side = n.side {
+        if let n = nursing, let side = n.side {
             state = .init(side: side.rawValue, runningSince: n.runningSince, left: n.left, right: n.right)
-        } else if let r = remote, let n = r.active, let side = n.side,
-                  Date().timeIntervalSince(n.startedAt) < 4 * 3600 {
-            state = .init(side: side.rawValue, runningSince: n.runningSince, left: n.left, right: n.right)
-            author = r.author.isEmpty ? "Ailenizden biri" : r.author
         }
         let activities = Activity<NursingAttributes>.activities
         guard let state else {
@@ -647,7 +739,14 @@ enum NursingActivity {
 enum NursingControl {
     static func handle(_ action: String) async {
         let store = Store.shared
+        // Diğer telefon bu arada bitirmiş ya da duraklatmış olabilir; önce son hâli al.
+        await CloudSync.shared.freshen(maxWait: 2.5)
+        let n = store.nursing
         switch action {
+        case "pause": if n?.isRunning == true { store.nursingPauseResume() }
+        case "resume": if n?.isRunning == false { store.nursingPauseResume() }
+        case "left": if let n, n.side != .left || !n.isRunning { store.nursingTap(.left) }
+        case "right": if let n, n.side != .right || !n.isRunning { store.nursingTap(.right) }
         case "toggle": store.nursingPauseResume()
         case "switch": store.nursingSwitchSide()
         case "finish": store.finishNursing()

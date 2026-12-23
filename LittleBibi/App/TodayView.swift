@@ -26,9 +26,6 @@ struct TodayView: View {
                         header(now: now)
                         if let n = store.nursing {
                             nursingBanner(n)
-                        } else if let remote = store.remoteNursing, let active = remote.active,
-                                  now.timeIntervalSince(remote.modified) < 3 * 3600 {
-                            remoteNursingBanner(active, author: remote.author, now: now)
                         }
                         statusCard(now: now)
                         Text("Hızlı kayıt")
@@ -96,7 +93,7 @@ struct TodayView: View {
             HStack {
                 Image(systemName: "heart.fill")
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(n.isRunning ? "Emzirme devam ediyor" : "Emzirme duraklatıldı")
+                    Text(n.isRunning ? (store.nursingStarter.map { "\($0) emziriyor" } ?? "Emzirme devam ediyor") : "Emzirme duraklatıldı")
                         .font(.subheadline.weight(.bold))
                     Text("\(n.side?.title ?? "") meme · sayaca dönmek için dokunun")
                         .font(.footnote)
@@ -109,23 +106,6 @@ struct TodayView: View {
             .background(Theme.primary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
-    }
-
-    private func remoteNursingBanner(_ n: ActiveNursing, author: String, now: Date) -> some View {
-        HStack {
-            Image(systemName: "heart.fill")
-            VStack(alignment: .leading, spacing: 2) {
-                Text("\(author.isEmpty ? "Diğer telefonda" : author) emziriyor")
-                    .font(.subheadline.weight(.bold))
-                Text("\(n.side?.title ?? "") meme · \(n.isRunning ? "toplam \(Fmt.duration(n.total(at: now)))" : "duraklatıldı")")
-                    .font(.footnote)
-            }
-            Spacer()
-        }
-        .foregroundStyle(Theme.sleepInk)
-        .padding(14)
-        .background(Theme.sleep, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .accessibilityElement(children: .combine)
     }
 
     /// Annenin bugünkü ilaçları. İlaç girildiyse görünür.

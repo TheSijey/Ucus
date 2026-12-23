@@ -52,9 +52,7 @@ struct NursingLiveActivity: Widget {
                         }
                         .font(.subheadline.monospacedDigit())
                         .foregroundStyle(.secondary)
-                        if !context.attributes.isRemote {
-                            ControlRow(state: s)
-                        }
+                        ControlRow(state: s)
                     }
                     .padding(.horizontal, 10)
                     .padding(.bottom, 4)
@@ -96,12 +94,12 @@ struct ControlRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Button(intent: NursingControlIntent(action: "toggle")) {
+            Button(intent: NursingControlIntent(action: state.isPaused ? "resume" : "pause")) {
                 Label(state.isPaused ? "Devam" : "Duraklat", systemImage: state.isPaused ? "play.fill" : "pause.fill")
                     .frame(maxWidth: .infinity)
             }
             .tint(lilac)
-            Button(intent: NursingControlIntent(action: "switch")) {
+            Button(intent: NursingControlIntent(action: state.side == "left" ? "right" : "left")) {
                 Label("\(state.otherTitle)a geç", systemImage: "arrow.left.arrow.right")
                     .frame(maxWidth: .infinity)
             }
@@ -134,9 +132,7 @@ struct LockScreenView: View {
     var body: some View {
         VStack(spacing: 10) {
             info
-            if !attributes.isRemote {
-                ControlRow(state: state)
-            }
+            ControlRow(state: state)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

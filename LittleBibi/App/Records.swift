@@ -229,12 +229,15 @@ struct Appointment: SyncRecord, Identifiable, Equatable {
     }
 }
 
-/// Devam eden emzirmenin diğer telefona gösterilen hâli.
+/// Ailede devam eden emzirme. Tek sayaç vardır; her telefon görür ve yönetir, son dokunuş kazanır.
 struct SharedNursing: Codable, Equatable {
     var active: ActiveNursing?
+    /// Emzirmeyi başlatan kişi ve telefonu.
     var author: String
     var device: String
     var modified: Date
+    /// Biten ya da vazgeçilen son emzirmeler; geciken bir telefon bunları yeniden canlandıramaz.
+    var ended: [UUID]? = nil
 }
 
 // MARK: Kontrol ve aşı takvimi

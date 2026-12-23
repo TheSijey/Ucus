@@ -15,7 +15,8 @@ struct NursingControlIntent: LiveActivityIntent {
     @available(iOS 26.0, *)
     static var supportedModes: IntentModes { .background }
 
-    /// "toggle": duraklat/devam, "switch": diğer meme, "finish": bitir.
+    /// "pause", "resume", "left", "right", "finish". Ne isteneceği açık yazılır: kart gecikmişse
+    /// "tersine çevir" yanlış sonuç verirdi. ("toggle" ve "switch" eski kartlar için duruyor.)
     @Parameter(title: "İşlem")
     var action: String
 

@@ -19,6 +19,10 @@ struct NursingView: View {
             content(now: context.date)
         }
         .preferredColorScheme(.dark)
+        .onChange(of: store.nursing?.id) { old, new in
+            // Başka bir telefondan bitirildi ya da vazgeçildi.
+            if old != nil, new == nil { dismiss() }
+        }
     }
 
     private func content(now: Date) -> some View {
@@ -124,7 +128,8 @@ struct NursingView: View {
             .disabled(n == nil)
             .opacity(n == nil ? 0.4 : 1)
 
-            Text("Sayaç kilit ekranında da görünür. Bu ekranı kapatsanız da çalışmaya devam eder.")
+            Text(store.nursingStarter.map { "\($0) başlattı. Buradan da duraklatabilir ya da bitirebilirsiniz." }
+                 ?? "Sayaç kilit ekranında da görünür. Bu ekranı kapatsanız da çalışmaya devam eder.")
                 .font(.caption)
                 .foregroundStyle(soft)
                 .multilineTextAlignment(.center)
@@ -140,7 +145,7 @@ struct NursingView: View {
             EntryEditor(entry: target.entry, isNew: target.isNew)
                 .environmentObject(store)
         }
-        .confirmationDialog("Bu emzirme kaydedilmeden silinsin mi?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+        .confirmationDialog("Bu emzirme kaydedilmeden bütün telefonlardan silinsin mi?", isPresented: $confirmDiscard, titleVisibility: .visible) {
             Button("Sil ve kapat", role: .destructive) {
                 store.discardNursing()
                 dismiss()
