@@ -15,9 +15,6 @@ struct DayReport {
     var rightSeconds = 0
     /// İçeriğe göre biberon: (ad, adet, ml)
     var bottles: [(title: String, count: Int, ml: Int)] = []
-    var wetOnly = 0
-    var dirtyOnly = 0
-    var both = 0
     let diapers: [Entry]
     let sleeps: [(start: Date, end: Date)]
     let isEmpty: Bool
@@ -50,13 +47,6 @@ struct DayReport {
             }
         }
         diapers = inDay.filter { $0.kind == .diaper }
-        for e in diapers {
-            switch e.diaper ?? .wet {
-            case .wet: wetOnly += 1
-            case .dirty: dirtyOnly += 1
-            case .both: both += 1
-            }
-        }
         sleeps = entries.filter { $0.kind == .sleep }.compactMap { e in
             let a = max(e.start, start)
             let b = min(e.end ?? last, last)
@@ -193,7 +183,6 @@ private struct DayReportCards: View {
     private let mixedColor = Theme.noteInk
     private let wetColor = Theme.diaperInk
     private let dirtyColor = Theme.feedInk
-    private let bothColor = Theme.burpInk
 
     var body: some View {
         VStack(spacing: 14) {
@@ -229,12 +218,15 @@ private struct DayReportCards: View {
     private var diapers: some View {
         Card {
             VStack(alignment: .leading, spacing: 8) {
-                title("Alt değiştirme", value: "\(report.diapers.count) kez", kind: .diaper)
+                title("Alt değiştirme", value: "Toplam \(report.diapers.count)", kind: .diaper)
                 if !report.diapers.isEmpty {
-                    bar([(report.wetOnly, wetColor), (report.dirtyOnly, dirtyColor), (report.both, bothColor)])
-                    row("Islak", "\(report.wetOnly)", dot: wetColor)
-                    row("Kirli", "\(report.dirtyOnly)", dot: dirtyColor)
-                    row("İkisi de", "\(report.both)", dot: bothColor)
+                    row("Islak", "\(report.summary.wet)", dot: wetColor)
+                    row("Kirli", "\(report.summary.dirty)", dot: dirtyColor)
+                    if report.summary.wet + report.summary.dirty > report.diapers.count {
+                        Text("Hem ıslak hem kirli bez iki satırda da sayılır.")
+                            .font(.caption)
+                            .foregroundStyle(Theme.muted)
+                    }
                 }
             }
         }
@@ -258,8 +250,12 @@ private struct DayReportCards: View {
                 Text("Günün akışı")
                     .font(.headline)
                     .foregroundStyle(Theme.ink)
-                lane("Öğün", marks: report.meals.map { (at: $0.start, color: mealColor($0)) })
-                lane("Bez", marks: report.diapers.map { (at: $0.start, color: diaperColor($0)) })
+                lane("Öğün", marks: report.meals.map { (at: $0.start, top: mealColor($0), bottom: mealColor($0)) })
+                lane("Bez", marks: report.diapers.map { e in
+                    let type = e.diaper ?? .wet
+                    // Hem ıslak hem kirli bez iki renkli çizilir.
+                    return (at: e.start, top: type.isWet ? wetColor : dirtyColor, bottom: type.isDirty ? dirtyColor : wetColor)
+                })
                 lane("Uyku", spans: report.sleeps)
                 HStack {
                     ForEach(["00", "06", "12", "18", "24"], id: \.self) { h in
@@ -279,14 +275,6 @@ private struct DayReportCards: View {
         let kinds = Set(meal.entries.map(\.kind))
         if kinds.count > 1 { return mixedColor }
         return kinds.contains(.nursing) ? nursingColor : bottleColor
-    }
-
-    private func diaperColor(_ e: Entry) -> Color {
-        switch e.diaper ?? .wet {
-        case .wet: return wetColor
-        case .dirty: return dirtyColor
-        case .both: return bothColor
-        }
     }
 
     private func title(_ text: String, value: String, kind: EntryKind) -> some View {
@@ -341,7 +329,7 @@ private struct DayReportCards: View {
         CGFloat(min(1, max(0, date.timeIntervalSince(report.day) / 86_400)))
     }
 
-    private func lane(_ label: String, marks: [(at: Date, color: Color)] = [], spans: [(start: Date, end: Date)] = []) -> some View {
+    private func lane(_ label: String, marks: [(at: Date, top: Color, bottom: Color)] = [], spans: [(start: Date, end: Date)] = []) -> some View {
         HStack(spacing: 8) {
             Text(label)
                 .font(.caption)
@@ -358,10 +346,13 @@ private struct DayReportCards: View {
                             .offset(x: fraction(s.start) * geo.size.width)
                     }
                     ForEach(Array(marks.enumerated()), id: \.offset) { _, m in
-                        Capsule()
-                            .fill(m.color)
-                            .frame(width: 5, height: 12)
-                            .offset(x: fraction(m.at) * (geo.size.width - 5))
+                        VStack(spacing: 0) {
+                            m.top
+                            m.bottom
+                        }
+                        .frame(width: 5, height: 12)
+                        .clipShape(Capsule())
+                        .offset(x: fraction(m.at) * (geo.size.width - 5))
                     }
                 }
             }
