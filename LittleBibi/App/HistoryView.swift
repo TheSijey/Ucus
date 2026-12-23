@@ -4,6 +4,12 @@ import SwiftUI
 struct HistoryView: View {
     @EnvironmentObject private var store: Store
     @State private var editor: EditorTarget?
+    @State private var report: ReportTarget?
+
+    private struct ReportTarget: Identifiable {
+        let day: Date
+        var id: Date { day }
+    }
 
     private struct DayGroup: Identifiable {
         let id: Date
@@ -38,15 +44,29 @@ struct HistoryView: View {
                                     }
                                 }
                             } header: {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(Fmt.day(group.id))
-                                        .font(.headline)
-                                        .foregroundStyle(Theme.ink)
-                                    Text(daySummary(group.id))
-                                        .font(.caption)
-                                        .foregroundStyle(Theme.muted)
+                                Button {
+                                    report = ReportTarget(day: group.id)
+                                } label: {
+                                    HStack(spacing: 8) {
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            Text(Fmt.day(group.id))
+                                                .font(.headline)
+                                                .foregroundStyle(Theme.ink)
+                                            Text(daySummary(group.id))
+                                                .font(.caption)
+                                                .foregroundStyle(Theme.muted)
+                                                .multilineTextAlignment(.leading)
+                                        }
+                                        Spacer(minLength: 8)
+                                        Label("Rapor", systemImage: "chart.bar.fill")
+                                            .font(.caption.weight(.semibold))
+                                            .foregroundStyle(Theme.primary)
+                                    }
+                                    .contentShape(Rectangle())
                                 }
+                                .buttonStyle(.plain)
                                 .textCase(nil)
+                                .accessibilityHint("Gün raporunu açar")
                             }
                         }
                     }
@@ -72,6 +92,9 @@ struct HistoryView: View {
             }
             .sheet(item: $editor) { target in
                 EntryEditor(entry: target.entry, isNew: target.isNew)
+            }
+            .sheet(item: $report) { target in
+                DayReportView(day: target.day)
             }
         }
     }

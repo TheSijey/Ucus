@@ -10,6 +10,7 @@ struct EditorTarget: Identifiable {
 struct TodayView: View {
     @EnvironmentObject private var store: Store
     @Binding var showNursing: Bool
+    @State private var showReport = false
     @State private var editor: EditorTarget?
     @State private var toast: String?
     @State private var toastID = 0
@@ -337,6 +338,19 @@ struct TodayView: View {
                 Text("Bugün toplam: \(day.mealCount) öğün · \(day.wet) ıslak, \(day.dirty) kirli bez · uyku \(day.sleepSeconds > 0 ? Fmt.duration(day.sleepSeconds) : "yok")")
                     .font(.footnote)
                     .foregroundStyle(Theme.muted)
+                Button {
+                    showReport = true
+                } label: {
+                    Label("Günün raporu", systemImage: "chart.bar.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Theme.primary)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background(Theme.primary.opacity(0.1), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .sheet(isPresented: $showReport) {
+                    DayReportView(day: Date())
+                }
             }
         }
     }
