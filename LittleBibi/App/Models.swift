@@ -141,6 +141,35 @@ struct ActiveNursing: Codable, Equatable {
     var runningSince: Date? = nil
     var left: Double = 0
     var right: Double = 0
+    /// "Geç mi başlattınız?" ile sonradan eklenen saniyeler; yalnızca eklenen kadarı geri alınabilir.
+    var addedLeft: Double? = nil
+    var addedRight: Double? = nil
+
+    /// Seçili memeye eklenmiş süre.
+    var addedHere: Double {
+        guard let side else { return 0 }
+        return (side == .left ? addedLeft : addedRight) ?? 0
+    }
+
+    /// Geç başlatılan emzirmeye süre ekler (ya da ekleneni geri alır); başlangıç saati de kayar.
+    mutating func addMissed(_ seconds: Double) {
+        guard let side else { return }
+        let change = max(seconds, -addedHere)
+        guard addedHere + change <= 2 * 3600 else { return }
+        if side == .left {
+            left += change
+            addedLeft = addedHere + change
+        } else {
+            right += change
+            addedRight = addedHere + change
+        }
+        startedAt = startedAt.addingTimeInterval(-change)
+    }
+
+    /// Emzirmenin en erken bitmiş sayılabileceği an: son dilimin başı, duraklatıldıysa emilen sürenin sonu.
+    func earliestEnd(at now: Date) -> Date {
+        runningSince ?? min(now, startedAt.addingTimeInterval(total(at: now)))
+    }
 
     var isRunning: Bool { runningSince != nil }
 

@@ -212,18 +212,28 @@ final class Store: ObservableObject {
         setNursing(n)
     }
 
+    /// Sayacı başlatmakta gecikildiyse seçili memeye dakika ekler (eksi: eklenmişi geri alır).
+    func nursingAddMissed(minutes: Int) {
+        guard var n = nursing, n.side != nil else { return }
+        n.addMissed(Double(minutes) * 60)
+        guard n != nursing else { return }
+        setNursing(n)
+    }
+
     /// Sayacı bitirip kayda çevirir. Bir saniyeden kısa ise kayıt oluşturmaz.
-    func finishNursing() {
+    /// Durdurmak unutulduysa `end` ile gerçekte bittiği an verilir.
+    func finishNursing(at end: Date? = nil) {
         guard let n = nursing else { return }
         let author = nursingMeta.author
         setNursing(nil)
-        record(n, author: author)
+        record(n, author: author, end: end)
     }
 
     /// Sayacı kayda çevirir. Kaydın kimliği sayacınkiyle aynıdır; iki telefon birden bitirse de tek kayıt olur.
-    private func record(_ session: ActiveNursing, author: String) {
+    private func record(_ session: ActiveNursing, author: String, end: Date? = nil) {
         var n = session
-        let now = Date()
+        var now = Date()
+        if let end { now = min(now, max(end, n.earliestEnd(at: now))) }
         n.stopClock(at: now)
         guard n.left + n.right >= 1 else { return }
         var e = Entry(kind: .nursing, start: n.startedAt)

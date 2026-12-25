@@ -8,6 +8,9 @@ struct NursingView: View {
     @State private var burpLogged = false
     @State private var manual: EditorTarget?
     @State private var lastBefore: UUID?
+    @State private var askEarlier = false
+    /// "Daha önce bitti"ye basıldığı an; saatler pencere açıkken kaymasın.
+    @State private var askedAt = Date()
 
     private let night = Color(hex: 0x15111C)
     private let panel = Color(hex: 0x261E36)
@@ -27,7 +30,7 @@ struct NursingView: View {
 
     private func content(now: Date) -> some View {
         let n = store.nursing
-        return VStack(spacing: 18) {
+        return VStack(spacing: 14) {
             HStack {
                 Button {
                     dismiss()
@@ -67,12 +70,14 @@ struct NursingView: View {
                 sideButton(.left, n: n, now: now)
                 sideButton(.right, n: n, now: now)
             }
+            .layoutPriority(1)
 
-            Text(n == nil ? (store.suggestedSide.map { "Öneri: \($0.title) taraftan başlayın" } ?? "Başlamak için emzirdiğiniz tarafa dokunun") : "Taraf değiştirmek için diğerine dokunun")
-                .font(.footnote)
-                .foregroundStyle(soft)
-
-            if n == nil {
+            if let n {
+                missedRow(n)
+            } else {
+                Text(store.suggestedSide.map { "Öneri: \($0.title) taraftan başlayın" } ?? "Başlamak için emzirdiğiniz tarafa dokunun")
+                    .font(.footnote)
+                    .foregroundStyle(soft)
                 Button {
                     lastBefore = store.lastNursing?.id
                     manual = EditorTarget(entry: Entry(kind: .nursing, start: Date().addingTimeInterval(-15 * 60)), isNew: true)
@@ -128,11 +133,36 @@ struct NursingView: View {
             .disabled(n == nil)
             .opacity(n == nil ? 0.4 : 1)
 
-            Text(store.nursingStarter.map { "\($0) başlattı. Buradan da duraklatabilir ya da bitirebilirsiniz." }
-                 ?? "Sayaç kilit ekranında da görünür. Bu ekranı kapatsanız da çalışmaya devam eder.")
-                .font(.caption)
-                .foregroundStyle(soft)
-                .multilineTextAlignment(.center)
+            if let n, !earlierOptions(n, at: now).isEmpty {
+                Button("Daha önce bitti") {
+                    askedAt = Date()
+                    askEarlier = true
+                }
+                .font(.body.weight(.semibold))
+                .foregroundStyle(lilac)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .contentShape(Rectangle())
+                .confirmationDialog("Emzirme ne zaman bitti?", isPresented: $askEarlier, titleVisibility: .visible) {
+                    ForEach(store.nursing.map { earlierOptions($0, at: askedAt) } ?? [], id: \.self) { m in
+                        let end = askedAt.addingTimeInterval(Double(-m) * 60)
+                        Button("\(m) dk önce · \(Fmt.time(end))") {
+                            store.finishNursing(at: end)
+                            dismiss()
+                        }
+                    }
+                    Button("Vazgeç", role: .cancel) {}
+                } message: {
+                    Text("Durdurmayı unuttuğunuz dakikalar süreden düşülür ve emzirme kaydedilir.")
+                }
+            }
+
+            if n == nil || store.nursingStarter != nil {
+                Text(store.nursingStarter.map { "\($0) başlattı. Buradan da duraklatabilir ya da bitirebilirsiniz." }
+                     ?? "Sayaç kilit ekranında da görünür. Bu ekranı kapatsanız da çalışmaya devam eder.")
+                    .font(.caption)
+                    .foregroundStyle(soft)
+                    .multilineTextAlignment(.center)
+            }
         }
         .padding(.horizontal, 20)
         .padding(.bottom, 16)
@@ -152,6 +182,46 @@ struct NursingView: View {
             }
             Button("Devam et", role: .cancel) {}
         }
+    }
+
+    /// Sayaç geç başlatıldıysa seçili memeye dakika ekleme satırı.
+    private func missedRow(_ n: ActiveNursing) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Geç mi başlattınız?")
+                    .font(.footnote.weight(.semibold))
+                    .foregroundStyle(.white)
+                Text(n.addedHere >= 60 ? "+\(Int(n.addedHere / 60)) dk eklendi · \(Fmt.time(n.startedAt))" : "Başlangıç \(Fmt.time(n.startedAt))")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(soft)
+            }
+            Spacer(minLength: 4)
+            missedButton("−1", minutes: -1, enabled: n.addedHere >= 60)
+            missedButton("+1", minutes: 1)
+            missedButton("+5", minutes: 5)
+        }
+        .disabled(n.side == nil)
+    }
+
+    private func missedButton(_ title: String, minutes: Int, enabled: Bool = true) -> some View {
+        Button {
+            store.nursingAddMissed(minutes: minutes)
+        } label: {
+            Text(title)
+                .font(.body.weight(.bold).monospacedDigit())
+                .foregroundStyle(lilac)
+                .frame(width: 50, height: 44)
+                .background(panel, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+        .accessibilityLabel(minutes > 0 ? "\(minutes) dakika ekle" : "Eklenen 1 dakikayı geri al")
+    }
+
+    /// Kaç dakika önce bitmiş olabilir; son dilimden uzun seçenekler gösterilmez.
+    private func earlierOptions(_ n: ActiveNursing, at now: Date) -> [Int] {
+        let room = now.timeIntervalSince(n.earliestEnd(at: now))
+        return [5, 10, 15, 20, 30].filter { Double($0) * 60 < room }
     }
 
     private func statusText(_ n: ActiveNursing?) -> String {
@@ -179,7 +249,7 @@ struct NursingView: View {
                     .font(.caption.weight(.semibold))
             }
             .foregroundStyle(active ? night : .white)
-            .frame(maxWidth: .infinity, minHeight: 150)
+            .frame(maxWidth: .infinity, minHeight: 104, maxHeight: 150)
             .background(active ? lilac : panel, in: RoundedRectangle(cornerRadius: 28, style: .continuous))
         }
         .buttonStyle(.plain)
