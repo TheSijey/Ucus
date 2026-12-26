@@ -3,9 +3,10 @@ import PhotosUI
 import SwiftUI
 import UIKit
 
-/// Sağlık sekmesi: kontrol ve aşı takvimi, doktora sorulacaklar, gelişim.
+/// Sağlık sekmesi: hafta hafta rehber, kontrol ve aşı takvimi, doktora sorulacaklar, gelişim.
 struct HealthView: View {
     enum Page: String, CaseIterable, Identifiable {
+        case guide = "Rehber"
         case schedule = "Takvim"
         case questions = "Sorular"
         case growth = "Gelişim"
@@ -25,6 +26,7 @@ struct HealthView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
                 switch page {
+                case .guide: GuideList()
                 case .schedule: ScheduleList()
                 case .questions: QuestionList()
                 case .growth: GrowthList()

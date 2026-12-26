@@ -11,6 +11,7 @@ struct TodayView: View {
     @EnvironmentObject private var store: Store
     @Binding var showNursing: Bool
     @State private var showReport = false
+    @State private var showGuide = false
     @State private var editor: EditorTarget?
     @State private var toast: String?
     @State private var toastID = 0
@@ -35,6 +36,7 @@ struct TodayView: View {
                         handoverCard(now: now)
                         healthCard(now: now)
                         medsCard(now: now)
+                        guideCard(now: now)
                         todayList(now: now)
                     }
                     .padding(.horizontal, 16)
@@ -106,6 +108,56 @@ struct TodayView: View {
             .background(Theme.primary, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
+    }
+
+    /// Bu haftanın (12 haftadan sonra bu ayın) rehberi.
+    @ViewBuilder
+    private func guideCard(now: Date) -> some View {
+        if let birth = store.profile.birthDate, let index = Guide.index(birth: birth, now: now) {
+            let stage = Guide.stages[index]
+            let left = stage.tasks.filter { !store.isDone($0.key) }.count
+            Button {
+                showGuide = true
+            } label: {
+                Card {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text("\(stage.isWeek ? "Bu hafta" : "Bu dönem") · \(stage.title)")
+                                .font(.headline)
+                                .foregroundStyle(Theme.ink)
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.footnote.weight(.semibold))
+                                .foregroundStyle(Theme.muted)
+                        }
+                        if let first = stage.baby.first {
+                            Text(first)
+                                .font(.subheadline)
+                                .foregroundStyle(Theme.ink)
+                                .multilineTextAlignment(.leading)
+                        }
+                        Text(left == 0 ? "Yapılacakların hepsi tamam" : "\(left) yapılacak var")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(left == 0 ? Theme.burpInk : Theme.sleepInk)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .sheet(isPresented: $showGuide) {
+                NavigationStack {
+                    GuideList()
+                        .background(Theme.bg.ignoresSafeArea())
+                        .navigationTitle("Hafta hafta rehber")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Kapat") { showGuide = false }
+                            }
+                        }
+                }
+                .environmentObject(store)
+            }
+        }
     }
 
     /// Annenin bugünkü ilaçları. İlaç girildiyse görünür.
